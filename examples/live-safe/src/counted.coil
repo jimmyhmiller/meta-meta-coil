@@ -1,0 +1,23 @@
+(module demo.counted)
+(import "coil.phase" :as phase)
+(import "interop.plan" :as plan)
+(import "demo.pipeline" :as pipeline)
+(import "demo.meter" :as meter)
+(import "demo.app" :as app)
+(import "demo.host" :use [Progress])
+
+(defn main [] (-> i64)
+  (assert (= 75 (app/run (Progress))))
+  (assert (= 1 (meter/visits)))
+  (println "Meter counted {} call" (meter/visits))
+  0)
+
+(defn instrument [(ms Code)] (-> Code)
+  (meter/wrap ms))
+
+(defn check [(ms Code)] (-> Code)
+  (pipeline/check ms `counter (plan/source (meter/contract))))
+
+(transform instrument :phase (phase/BeforeExpand) :modules (phase/OwnModules))
+
+(checker check)

@@ -1,0 +1,10 @@
+;;; Chosen by the project, outside both editable modules.
+(module demo.grants)
+(import "interop.plan" :as plan)
+
+(export pass)
+
+(defn pass [] (-> plan/Pass)
+  (plan/given `platform
+              `((Grants map Name Name) (Opaque many Name))
+              `((Grants (progress inherent$demo.host.Progress$report!)) (Opaque (demo.host.Progress)))))

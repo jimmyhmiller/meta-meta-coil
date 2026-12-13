@@ -1,0 +1,40 @@
+(module example.main)
+(import "interop.define" :use [define])
+(import "interop.plan" :as plan)
+(import "coil.primitive" :as p)
+(import "coil.meta" :as meta)
+(import "coil.slice" :use *)
+
+;;; No dependency on any particular checker.
+(define inventory
+        (pass inventory
+              (reads (Program one Modules))
+              (writes (Names many Module)))
+        (let [rows (p/code-list-new)]
+          (for m (iter Program)
+            (when (meta/user-module? m)
+              (p/code-list-push! rows `(~(get m 0)))))
+          `((Names ~@(p/code-list-done rows)))))
+
+;;; No dependency on any particular producer.
+(define require-entry
+        (check require-entry (reads (Names many Module) (Entry one Module)))
+        (unless (block :found
+                  (for name (iter Names)
+                    (when (p/code-eq name Entry) (return-from :found true)))
+                  false)
+          (p/error (p/code-str "missing entry module " (p/code-source Entry))))
+        (p/warn Entry "found the project's entry module"))
+
+(defn inspect [(modules Code)] (-> Code)
+  (plan/run modules
+            `()
+            `((Entry project))
+            [(require-entry)
+             (plan/given `project `((Entry one Module)) `((Entry (example.main))))
+             (inventory)]))
+
+(checker inspect)
+
+(defn main [] (-> i64)
+  0)

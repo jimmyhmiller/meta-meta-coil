@@ -1,0 +1,65 @@
+;;; Pure planning from data. No interop.plan, callbacks or session.
+(module tests.graph)
+(import "interop.graph" :as graph)
+(import "coil.primitive" :as p)
+(import "coil.slice" :use *)
+
+(defn sym [(prefix String) (n i64)] (-> Code)
+  (p/code-symbol (p/code-str prefix (p/code-source `~n))))
+
+(defn exercise [(n i64)] (-> Code)
+  (let [specs (p/code-list-new)]
+    ; Start with a long reverse chain. Each pass uses two relations of
+    ; the same writer. A second set of independent passes exercises ties.
+    (for [j 0 n]
+      (let [i (- (- n 1) j)
+            reads
+              (if (= i 0)
+                  `((Phase one Name))
+                  `((~(sym "Out" (- i 1)) one Int) (~(sym "More" (- i 1)) many Code)))]
+        (p/code-list-push! specs
+                           `(pass ~(sym "step" i)
+                                  (reads ~@reads)
+                                  (writes (~(sym "Out" i) one Int) (~(sym "More" i) many Code))))
+        (p/code-list-push! specs `(check ~(sym "after" i) (reads)))))
+    (let [data (p/code-list-done specs)
+          (mut g) (graph/prepare `((Out0 step0)) data)
+          ordered (graph/ordered (mut g))
+          edges (graph/links (mut g))]
+      (unless (and (= (len ordered) (* 2 n)) (= (len edges) (- (* 2 n) 1)))
+        (p/error "wrong graph size"))
+      (for [i 0 n]
+        (unless (p/code-eq (get (get ordered (+ n i)) 1) (sym "step" i))
+          (p/error "wrong dependency order"))
+        (when (> i 0)
+          (unless (< (p/code-sym (get (get ordered (- i 1)) 1))
+                     (p/code-sym (get (get ordered i) 1)))
+            (p/error "expected a lexical ordering"))))
+      (p/warn data "scheduled 256 passes, 255 edges from declarations alone")
+      `0)))
+
+(defn verify [(ms Code)] (-> Code)
+  (let [which (p/lint-param "test.case" "large")]
+    (cond
+      (= which "malformed") (graph/describe `() `oops)
+      (= which "empty")
+      (let [result (graph/describe `() `())]
+        (unless (= (len result) 0) (p/error "empty pipeline produced work"))
+        (p/warn result "empty graph OK")
+        `0)
+      (= which "self")
+      (graph/connections `()
+                         `((pass loop (reads (Name one Name)) (writes (Name one Name))) (check consumer
+                                                                                               (reads (Name one
+                                                                                                            Name)))))
+      (= which "no-source") (graph/describe `() `((check needs (reads (Empty maybe Name)))))
+      (= which "repeat-claim")
+      (graph/describe `() `((pass first (reads) (writes (Empty maybe Name)) (owns slot slot))))
+      (= which "reserved") (graph/describe `() `((check compiler (reads))))
+      (= which "invalid-key") (graph/describe `() `((check use (reads (Bad map Int Name)))))
+      :else (exercise 128))))
+
+(checker verify)
+
+(defn main [] (-> i64)
+  0)

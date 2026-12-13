@@ -1,0 +1,169 @@
+;;; Two transforms publish facts in different phases. The driver loads an
+;;; emitted state, changes one definition at a time and observes commit,
+;;; rejection and explicit abort through the next compilation.
+(module tests.session)
+(import "interop.plan" :as plan)
+(import "interop.define" :use [define])
+(import "interop.session" :as state)
+(import "coil.phase" :as phase)
+(import "coil.primitive" :as p)
+(import "coil.alloc" :as alloc)
+(import "coil.fs" :as fs)
+(import "coil.string" :use [from-cstr format])
+(import "coil.jit" :as jit)
+(import "coil.slice" :use *)
+
+(defn left [] (-> Code)
+  `(source example.left
+           (at after-expand)
+           (writes (Step one Name))
+           (owns example.left)))
+
+(defn right [] (-> Code)
+  `(source example.right
+           (at checked-transform)
+           (writes (Previous one Name))
+           (owns example.right)))
+
+(defn step [(modules Code)] (-> Code)
+  (block :name
+    (when (= (state/submission) 1) (return-from :name `initial))
+    (for m (iter modules)
+      (when (p/code-eq (get m 0) `tests.session)
+        (for f (iter (p/code-rest m))
+          (when (and (p/code-list? f) (> (len f) 1) (p/code-eq (get f 0) `defn*))
+            (return-from :name (get f 1))))))
+    (p/error "no submitted definition")))
+
+(defn expand [(modules Code)] (-> Code)
+  (let [name (step modules)]
+    (when (state/published? `example.left) (p/error "stale publication"))
+    (state/stage! `example.left name)
+    (state/stage! `example.temp `())
+    (when (p/code-eq name `clear) (state/forget! `example.temp))
+    ; Simulate a transform still replacing the entire shared compiler value.
+    (when (p/code-eq name `foreign) (p/code-session-stage! `(legacy state)))
+    (unless (p/code-eq name `omit)
+      (let [contract
+              (if (p/code-eq name `mismatch)
+                  `(source example.left
+                           (at after-expand)
+                           (writes (Step one Code))
+                           (owns example.left))
+                  (left))]
+        (plan/publish! contract `((Step (~name))))
+        (unless (state/published? `example.left) (p/error "lost publication"))))
+    (when (p/code-eq name `duplicate) (plan/publish! (left) `((Step (~name)))))
+    `(do ~@modules)))
+
+(define analyze-pass
+        (pass analyze
+              (reads (Program one Modules) (Phase one Name) (Step one Name))
+              (writes (Forms one Modules) (Previous one Name) (Private one Name))
+              (owns example.right))
+        (let [prior (state/accepted `example.left `none)
+              next (state/current `example.left `none)]
+          (unless (p/code-eq Step next) (p/error "wrong first-phase output"))
+          (unless (p/code-eq Phase `checked-transform) (p/error "expected checked transform"))
+          (unless (p/code-eq prior (state/current `example.right `none))
+            (p/error "one owner lost another owner's state"))
+          (state/stage! `example.right next)
+          (unless (p/code-eq (state/accepted `example.right `none) prior)
+            (p/error "a staged value replaced accepted state"))
+          `((Previous (~prior)) (Forms (~Program)) (Private (hidden)))))
+
+(defn analyze [(modules Code)] (-> Code)
+  (plan/rewrite modules
+                `()
+                `((Step example.left))
+                [(analyze-pass) (plan/source (left))]
+                `Forms
+                (right)))
+
+(defn observe [(facts Code)] (-> Code)
+  (let [now (plan/value facts `Step)
+        previous (plan/value facts `Previous)
+        expected
+          (cond
+            (p/code-eq now `initial) `none
+            (p/code-eq now `first) `initial
+            (p/code-eq now `last) `clear
+            :else `first)]
+    (unless (and (p/code-eq previous expected)
+                 (p/code-eq now (state/current `example.right `none)))
+      (p/error (p/code-str "rollback error, previous "
+                           (p/code-source previous)
+                           " for "
+                           (p/code-source now))))
+    (when (p/code-eq now `clear)
+      (unless (p/code-eq (state/current `example.temp `absent) `absent)
+        (p/error "forget did not remove the cell")))
+    (when (p/code-eq now `last)
+      (unless (p/code-eq (state/accepted `example.temp `absent) `absent)
+        (p/error "forgotten cell persisted")))
+    (when (p/code-eq now `invalid) (p/error "deliberately reject this candidate"))
+    `()))
+
+(defn verify [(modules Code)] (-> Code)
+  (when (and (state/published? `example.right)
+             (!= (len (get (state/published `example.right) 1)) 1))
+    (p/error "private output escaped the transform"))
+  (plan/run modules
+            `()
+            `((Step example.left) (Previous example.right))
+            [(plan/pass `(check observer (reads (Step one Name) (Previous one Name)))
+                        (p/fnptr-of observe))
+             (plan/source (right))
+             (plan/source (left))]))
+
+(transform expand :phase (phase/AfterExpand) :modules (phase/OwnModules))
+
+(transform-once analyze)
+
+(checker verify :modules (phase/OwnModules))
+
+(defn submit [(s (ptr jit/JitSession)) (name String) (reason String)] (-> i64)
+  (let [a (alloc/malloc-allocator)
+        form (format a "(module tests.session) (defn {} [] (-> i64) 0)" name)
+        epoch (jit/jit-epoch s)
+        result (jit/jit-prepare-with-entry! s form "0")]
+    (defer (String::free! a form))
+    (if (= reason "")
+        (do
+          (when (!= result 0) (println "{}" (jit/jit-diagnostic s)))
+          (assert (= result 0))
+          (if (= name "abort")
+              (do (jit/jit-abort-prepared! s) (assert (= epoch (jit/jit-epoch s))))
+              (do
+                (assert (= 0 (jit/jit-commit-prepared! s)))
+                (assert (> (jit/jit-epoch s) epoch)))))
+        (do
+          (when (or (= result 0) (not (String::contains? (jit/jit-diagnostic s) reason)))
+            (println "{} got {} {}" name result (jit/jit-diagnostic s)))
+          (assert (!= result 0))
+          (assert (String::contains? (jit/jit-diagnostic s) reason))
+          (assert (= epoch (jit/jit-epoch s)))))
+    (println "session/{} OK" name)
+    0))
+
+(defn main [(argc i32) (argv (ptr (ptr i8)))] (-> i64)
+  (assert (= argc 2))
+  (let [a (alloc/malloc-allocator)
+        (mut s) (jit/jit-session-new a)]
+    (defer (jit/jit-session-free! (mut s)))
+    (jit/jit-session-set-quiet! (mut s) true)
+    (let [bytes
+            (match (fs/read-file a (from-cstr (load (index argv 1))))
+              (Ok [b] b)
+              (Err [_] (panic "cannot read state")))]
+      (assert (= 0 (jit/jit-session-adopt! (mut s) bytes)))
+      (String::free! a bytes))
+    (submit (mut s) "first" "")
+    (submit (mut s) "invalid" "deliberately reject")
+    (submit (mut s) "omit" "no publication in this submission")
+    (submit (mut s) "duplicate" "repeated publication")
+    (submit (mut s) "mismatch" "publication contract mismatch for example.left")
+    (submit (mut s) "foreign" "incompatible session state")
+    (submit (mut s) "abort" "")
+    (submit (mut s) "clear" "")
+    (submit (mut s) "last" "")))

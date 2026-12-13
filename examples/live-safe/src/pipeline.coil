@@ -1,0 +1,45 @@
+;;; An executable project contract. Both entry points use the exact same
+;;; checks. Changing the transform only changes which source is supplied.
+(module demo.pipeline)
+(import "interop.plan" :as plan)
+(import "interop.view" :as view)
+(import "interop.functions" :as functions)
+(import "demo.grants" :as grants)
+(import "demo.access" :as access)
+(import "safe.interop" :as ownership)
+(import "demo.policy" :as policy)
+(import "demo.history" :as history)
+(import "coil.primitive" :as p)
+
+(export check pins passes)
+
+(defn pins [(writer Code)] (-> Code)
+  `((Implementations ~writer) (Publishers ~writer)
+      (Changes ~writer)
+      (Helpers ~writer)
+      (Body review)
+      (Omit review)
+      (Scope review)
+      (Surface view)
+      (Targets view)
+      (Functions functions)
+      (Grants platform)
+      (Opaque platform)
+      (Generation demo.history)))
+
+(defn passes [(provider plan/Pass) (generation plan/Pass)] (-> (array plan/Pass 8))
+  [(ownership/with-opaque)
+   (access/pass)
+   (functions/pass)
+   (grants/pass)
+   (view/pass)
+   (policy/review)
+   provider
+   generation])
+
+(defn check [(modules Code) (writer Code) (provider plan/Pass)] (-> Code)
+  (let [constraints (pins writer)
+        items (passes provider (history/pass))]
+    (when (= (p/lint-param "demo.describe" "") "yes")
+      (p/warn modules (p/code-source (plan/connections constraints items))))
+    (plan/run modules `() constraints items)))

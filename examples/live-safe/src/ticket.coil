@@ -1,0 +1,13 @@
+(module demo.ticket)
+(import "safe.core" :use [Linear destroy])
+
+(defstruct Ticket [(value i64)])
+
+(impl Drop Ticket
+  (drop [(self (mut Ticket))] (-> void)
+    0))
+
+(impl Linear Ticket)
+
+(defn redeem [(t Ticket)] (-> i64)
+  (let [n (.value t)] (destroy t) n))

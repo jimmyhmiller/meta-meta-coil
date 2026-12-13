@@ -1,0 +1,91 @@
+(module tests.mapping)
+(import "interop.plan" :as plan)
+(import "interop.view" :as view)
+(import "interop.functions" :as functions)
+(import "coil.primitive" :as p)
+(import "coil.slice" :use *)
+
+(defn a [] (-> i64)
+  (b))
+
+(defn b [] (-> i64)
+  (c))
+
+(defn c [] (-> i64)
+  42)
+
+(defn publish [] (-> i64)
+  0)
+
+(defn main [] (-> i64)
+  (a))
+
+(defn entry [(modules Code) (name Code)] (-> Code)
+  (block :answer
+    (for m (iter modules)
+      (when (p/code-eq (get m 0) `tests.mapping)
+        (for f (iter (p/code-rest m))
+          (when (and (p/code-list? f)
+                     (> (len f) 1)
+                     (p/code-eq (get f 0) `defn*)
+                     (p/code-eq (get f 1) name))
+            (return-from :answer (get f 1))))))
+    (p/error "missing fixture entry")))
+
+(defn propose [(facts Code)] (-> Code)
+  (let [kind (p/lint-param "test.case" "chain")
+        program (plan/value facts `Program)
+        installer (entry program `publish)]
+    (cond
+      (= kind "cyclic")
+      `((Body (tests.mapping.a tests.mapping.b) (tests.mapping.b tests.mapping.a)) (Omit))
+      (= kind "unresolved") `((Body (tests.mapping.a tests.mapping.unknown)) (Omit))
+      (= kind "wrong-entry") `((Body) (Omit (tests.mapping ~(p/fresh-identifier "publish"))))
+      (= kind "repeat-entry")
+      `((Body) (Omit (tests.mapping ~installer) (tests.mapping ~installer)))
+      (= kind "hidden")
+      (let [id (entry program `c)
+            target (view/qualified `tests.mapping id)]
+        `((Body (tests.mapping.a ~target)) (Omit (tests.mapping ~id))))
+      :else
+      `((Body (tests.mapping.a tests.mapping.b) (tests.mapping.b tests.mapping.c)) (Omit (tests.mapping ~installer))))))
+
+(defn inspect [(facts Code)] (-> Code)
+  (let [edges (plan/rows facts `Targets)
+        caller (p/syntax->datum `tests.mapping.a)
+        same-name (p/fresh-identifier "tests.mapping.a")
+        (mut seen) 0]
+    (unless (and (p/code-eq caller same-name)
+                 (functions/uses-public? caller `tests.mapping.b)
+                 (not (functions/uses-public? same-name `tests.mapping.b)))
+      (p/error "the calling binding, not just its spelling, must match"))
+    (unless (= (len edges) 2) (p/error "expected both mappings"))
+    (for row (iter edges)
+      (unless (and (p/code-eq (get row 1) `tests.mapping.c)
+                   (p/bound-identifier=? (get row 1) (get (get edges 1) 1)))
+        (p/error (p/code-str "chain result " (p/code-source edges)))))
+    (for m (iter (plan/value facts `Surface))
+      (when (p/code-eq (get m 0) `tests.mapping)
+        (for f (iter (p/code-rest m))
+          (when (and (p/code-list? f) (> (len f) 1) (p/code-eq (get f 0) `defn*))
+            (when (p/code-eq (get f 1) `publish) (p/error "publisher still visible"))
+            (when (p/code-eq (get f 1) `c) (set! seen (+ seen 1)))))))
+    (unless (= seen 1) (p/error "body missing from surface"))
+    (p/warn edges "chain ends at c and keeps the implementation")
+    `()))
+
+(defn verify [(modules Code)] (-> Code)
+  (plan/run modules
+            `()
+            `((Body provide))
+            [(plan/pass `(check verify
+                                (reads (Surface one Modules) (Targets map Binding Binding)))
+                        (p/fnptr-of inspect))
+             (view/pass)
+             (plan/pass `(pass provide
+                               (reads (Program one Modules))
+                               (writes (Body map Binding Binding)
+                                       (Omit many Module Binding)))
+                        (p/fnptr-of propose))]))
+
+(checker verify)

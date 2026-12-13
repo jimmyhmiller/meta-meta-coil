@@ -1,0 +1,9 @@
+[package]
+name = "demo"
+entry = "src/main.coil"
+source-roots = ["src"]
+
+[dependencies]
+interop = { path = "../.." }
+safe = { path = "../../../safe-coil" }
+live = { path = "../../../live-coil-2" }

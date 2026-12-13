@@ -1,0 +1,131 @@
+;;; Named state for metaprograms sharing one Coil compiler session.
+;;; The compiler owns acceptance, rejection and persistence. We only construct
+;;; the replacement Code value. Each candidate starts from the accepted cells
+;;; and a fresh set of phase outputs. Neither table holds a history.
+(module interop.session)
+(import "coil.primitive" :as p)
+(import "coil.slice" :use *)
+
+(export active?
+        submission
+        accepted
+        current
+        rejected
+        stage!
+        forget!
+        publish!
+        published?
+        published)
+
+(defn active? [] (-> bool)
+  (p/code-session-active?))
+
+(defn submission [] (-> i64)
+  (p/code-session-submission))
+
+(defn require-session! [] (-> i64)
+  (unless (active?)
+    (p/error "interop: session state requires a JIT submission or a build with --emit-state"))
+  0)
+
+(defn empty [] (-> Code)
+  `(interop.session.v1 0 () ()))
+
+(defn checked [(root Code)] (-> Code)
+  (unless (and (p/code-list? root)
+               (= (len root) 4)
+               (p/code-eq (get root 0) `interop.session.v1)
+               (p/code-int? (get root 1))
+               (p/code-list? (get root 2))
+               (p/code-list? (get root 3)))
+    (p/error "interop: incompatible session state. All state owners must use interop.session. Rebuild any older saved state."))
+  root)
+
+(defn previous [] (-> Code)
+  (require-session!)
+  (checked (p/code-session-state (empty))))
+
+;;; Staged state is absent at the beginning of each submission. In that
+;;; case retain the accepted slots, including those owned by absent passes.
+(defn candidate [] (-> Code)
+  (require-session!)
+  (let [now (submission)
+        staged (checked (p/code-session-staged-state (empty)))]
+    (if (p/code-eq (get staged 1) `~now)
+        staged
+        `(interop.session.v1 ~now ~(get (previous) 2) ()))))
+
+(defn require-key! [(key Code)] (-> i64)
+  (unless (p/code-sym? key) (p/error "interop: expected a symbol for a session key"))
+  0)
+
+(defn lookup [(table Code) (key Code)] (-> Code)
+  (require-key! key)
+  (block :answer
+    (for pair (iter table)
+      (unless (and (p/code-list? pair) (= (len pair) 2) (p/code-sym? (get pair 0)))
+        (p/error "interop: malformed session table"))
+      (when (p/code-eq (get pair 0) key)
+        (return-from :answer pair)))
+    `()))
+
+(defn read-or [(table Code) (key Code) (fallback Code)] (-> Code)
+  (let [pair (lookup table key)]
+    (if (= (len pair) 0) fallback (get pair 1))))
+
+;;; Read the last successful submission, even after stage! in this one.
+(defn accepted [(key Code) (fallback Code)] (-> Code)
+  (read-or (get (previous) 2) key fallback))
+
+;;; Read your most recent write in this submission, or the accepted value.
+(defn current [(key Code) (fallback Code)] (-> Code)
+  (read-or (get (candidate) 2) key fallback))
+
+;;; Inspect a rejected candidate without treating its values as current.
+(defn rejected [(key Code) (fallback Code)] (-> Code)
+  (require-session!)
+  (read-or (get (checked (p/code-session-rejected-state (empty))) 2) key fallback))
+
+(defn replace-slot! [(key Code) (value Code) (remove bool)] (-> i64)
+  (require-key! key)
+  (let [state (candidate)
+        cells (p/code-list-new)]
+    (for pair (iter (get state 2))
+      (unless (p/code-eq (get pair 0) key) (p/code-list-push! cells pair)))
+    (unless remove (p/code-list-push! cells `(~key ~value)))
+    (p/code-session-stage! `(interop.session.v1 ~(get state 1)
+                                                ~(p/code-list-done cells)
+                                                ~(get state 3)))))
+
+;;; Replace only KEY. A successful submission retains the new value.
+(defn stage! [(key Code) (value Code)] (-> i64)
+  (replace-slot! key value false))
+
+;;; Remove a cell transactionally. The empty list is a valid stored value.
+(defn forget! [(key Code)] (-> i64)
+  (replace-slot! key `() true))
+
+;;; Write once for the current submission. Later phases can read the same
+;;; compiler identities. A subsequent edit must produce its own facts.
+(defn publish! [(key Code) (value Code)] (-> i64)
+  (let [state (candidate)
+        outputs (get state 3)]
+    (unless (= (len (lookup outputs key)) 0)
+      (p/error (p/code-str "interop: repeated publication from " (p/code-source key))))
+    (p/code-session-stage! `(interop.session.v1 ~(get state 1)
+                                                ~(get state 2)
+                                                (~@outputs (~key ~value))))))
+
+;;; BeforeExpand can revisit its output in one compiler submission.
+;;; This only observes that submission, even if the publisher ran last time.
+(defn published? [(key Code)] (-> bool)
+  (> (len (lookup (get (candidate) 3) key)) 0))
+
+;;; Missing facts are an integration error. Never fall back to a previous
+;;; compilation's proposed implementations or publication entry.
+(defn published [(key Code)] (-> Code)
+  (let [row (lookup (get (candidate) 3) key)]
+    (when (= (len row) 0)
+      (p/error (p/code-str "interop: no publication in this submission from "
+                           (p/code-source key))))
+    (get row 1)))

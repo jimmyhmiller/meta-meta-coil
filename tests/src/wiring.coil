@@ -1,0 +1,59 @@
+(module tests.wiring)
+(import "interop.plan" :as plan)
+(import "interop.define" :use [define])
+(import "coil.primitive" :as p)
+(import "coil.slice" :use *)
+
+(define increment
+        (pass increment (reads (Input one Int)) (writes (Output one Int)))
+        `((Output (~(+ 1 (p/code-int Input))))))
+
+(define confirm
+        (check confirm
+               (reads (Answer one Int)
+                      (Pair one Int Int)
+                      (Empty maybe Int)
+                      (Names many Name)
+                      (Records map Name Int)
+                      (Override maybe Name)))
+        (unless (and (= (p/code-int Answer) 42)
+                     (= (len Pair) 2)
+                     (= (p/code-int (get Pair 0)) 3)
+                     (p/code-eq (get Names 0) `alpha)
+                     (p/code-eq (get (get Records 1) 0) `beta)
+                     (match Empty (None [] true) (Some [_] false))
+                     (match Override (None [] false) (Some [v] (p/code-eq v `gamma))))
+          (p/error "wrong port expansion"))
+        (p/warn Answer "two increments produced 42"))
+
+(defn verify [(modules Code)] (-> Code)
+  (let [choice (p/lint-param "test.case" "ok")
+        constants
+          (plan/given `base
+                      `((Start one Int) (Pair one Int Int)
+                          (Empty maybe Int)
+                          (Names many Name)
+                          (Records map Name Int)
+                          (Override maybe Name))
+                      `((Start (40)) (Names (alpha) (beta))
+                          (Empty)
+                          (Override (gamma))
+                          (Records (alpha 1) (beta 2))
+                          (Pair (3 4))))
+        port
+          (cond
+            (= choice "typo") `((In Start))
+            (= choice "repeat") `((Input Start) (Input Start))
+            (= choice "bad-link") `((Input 1))
+            :else `((Input Start) (Output Middle)))
+        first (plan/instance `first (increment) port)
+        second (plan/instance `second (increment) `((Input Middle) (Output Answer)))]
+    (plan/run modules
+              `()
+              `((Start base) (Answer second))
+              [(confirm) second first constants])))
+
+(checker verify)
+
+(defn main [] (-> i64)
+  0)

@@ -1,0 +1,90 @@
+(module tests.phases)
+(import "coil.phase" :as phase)
+(import "interop.plan" :as plan)
+(import "interop.graph" :as graph)
+(import "interop.define" :use [define])
+(import "coil.primitive" :as p)
+(import "coil.slice" :use *)
+
+(define edit
+        (pass edit
+              (reads (Program one Modules))
+              (writes (Forms one Modules) (Size one Int))
+              (at after-expand checked-transform checked))
+        `((Forms (~Program)) (Size (~(len Program)))))
+
+(defn verify [(ms Code)] (-> Code)
+  (let [kind (p/lint-param "test.case" "good")
+        later (plan/source `(source later (at checked-transform) (writes (Extra many Name))))
+        export `(source output (at after-expand) (writes (Size one Int)))]
+    (cond
+      (= kind "too-soon")
+      (graph/describe-rewrite `()
+                              `((check typed
+                                       (reads (Program one Modules))
+                                       (at checked-transform checked)))
+                              `Program
+                              `(at before-expand))
+      (= kind "too-late") (graph/describe `() `((check raw (reads) (at before-expand))))
+      (= kind "duplicate-at")
+      (graph/describe `() `((check ambiguous (reads) (at checked) (at checked))))
+      (= kind "bad-at") (graph/describe `() `((check ambiguous (reads) (at checked gone))))
+      (= kind "duplicate-phase")
+      (graph/describe `() `((check repeated (reads) (at checked checked))))
+      (= kind "dropped-claim")
+      (graph/describe-rewrite `()
+                              `((pass edit (reads) (writes (Size one Int)) (owns counter)))
+                              `Program
+                              export)
+      (= kind "shared-claim")
+      (graph/describe-rewrite `()
+                              `((source a
+                                        (at before-expand)
+                                        (writes (Size one Int))
+                                        (owns counter)))
+                              `Program
+                              `(source b
+                                       (at after-expand)
+                                       (writes (Size one Int))
+                                       (owns counter)))
+      (= kind "repeat-source")
+      (graph/describe-rewrite `()
+                              `((source output (at before-expand) (writes (Size one Int))))
+                              `Program
+                              export)
+      (= kind "wrong-phase") (plan/describe-rewrite `() [later (edit)] `Forms export)
+      (= kind "same-phase")
+      (plan/describe-rewrite `() [later (edit)] `Forms `(at checked-transform))
+      (= kind "bad-output") (plan/describe-rewrite `() [(edit)] `Size export)
+      (= kind "bad-export")
+      (plan/describe-rewrite `()
+                             [(edit)]
+                             `Forms
+                             `(source earlier (at after-expand) (writes (Size one Name))))
+      (= kind "no-session") (plan/rewrite ms `() `() [(edit)] `Forms export)
+      (= kind "pin") (plan/describe `((Forms edit) (Forms edit)) [(edit)])
+      (= kind "bad-spec")
+      (plan/describe `() [(plan/source `(source x (at wherever) (writes (Foo many Code))))])
+      (= kind "bad-data")
+      (plan/run ms `() `() [(plan/given `test `((Foo one Modules)) `((Foo ((abc)))))])
+      (= kind "diagonal") (plan/describe `() [(plan/instance `invalid (edit) `((Size Forms)))])
+      (= kind "explain")
+      (let [edges (plan/connections `() [(edit)])]
+        (unless (and (= (len edges) 1)
+                     (p/code-eq (get (get edges 0) 0) `compiler)
+                     (p/code-eq (get (get edges 0) 1) `Program)
+                     (p/code-eq (get (get edges 0) 2) `edit))
+          (p/error "wrong connection"))
+        (p/warn edges "compiler feeds Program to edit")
+        `0)
+      :else (plan/describe-rewrite `() [(edit)] `Forms export))))
+
+(defn rewrite [(ms Code)] (-> Code)
+  (plan/rewrite ms `() `() [(edit)] `Forms `(at after-expand)))
+
+(transform rewrite :phase (phase/AfterExpand))
+
+(checker verify)
+
+(defn main [] (-> i64)
+  0)

@@ -1,0 +1,40 @@
+;;; The project builds the real plan here. Only its rendered text becomes
+;;; part of this executable. No program or live compiler state is needed.
+(module demo.inspect)
+(import "interop.plan" :as plan)
+(import "interop.explain" :as explain)
+(import "live.interop" :as live-source)
+(import "demo.meter" :as meter)
+(import "demo.pipeline" :as pipeline)
+(import "demo.history" :as history)
+(import "coil.primitive" :as p)
+(import "coil.string" :use [from-cstr])
+
+(defn snapshot [(writer Code) (mode Code)] (-> Code)
+  (let [source
+          (if (p/code-eq writer `counter)
+              (plan/source (meter/contract))
+              (live-source/pass))
+        items (pipeline/passes source (plan/source (history/contract)))
+        pins (pipeline/pins writer)
+        specs (plan/declarations items)
+        text (if (p/code-eq mode `dot) (explain/dot pins specs) (explain/text pins specs))]
+    `~text))
+
+(defn main [(argc i32) (argv (ptr (ptr i8)))] (-> i64)
+  (let [provider (if (> argc 1) (from-cstr (load (index argv 1))) "live")
+        mode (if (> argc 2) (from-cstr (load (index argv 2))) "text")]
+    (if (and (<= argc 3)
+             (or (= provider "live") (= provider "counter"))
+             (or (= mode "text") (= mode "dot")))
+        (let [output
+                (if (= provider "live")
+                    (if (= mode "dot")
+                        (snapshot live.publication dot)
+                        (snapshot live.publication text))
+                    (if (= mode "dot")
+                        (snapshot counter dot)
+                        (snapshot counter text)))]
+          (print "{}" output)
+          0)
+        (do (println "usage: inspect [live|counter] [text|dot]") 2))))

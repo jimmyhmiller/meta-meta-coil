@@ -1,0 +1,61 @@
+;;; The driver submits trusted host code and app code separately. This
+;;; policy determines which implementation and installer facts to follow.
+(module demo.policy)
+(import "interop.plan" :as plan)
+(import "interop.publication" :as publication)
+(import "coil.primitive" :as p)
+(import "coil.slice" :use *)
+
+(export review)
+
+(defn choose [(facts Code)] (-> Code)
+  (let [build (p/code-eq (plan/value facts `Mode) `build)
+        changes (plan/rows facts `Changes)
+        installers (plan/rows facts `Publishers)
+        bodies (publication/bodies facts `demo.app)
+        infrastructure (p/code-list-new)
+        (mut app?) false
+        scope (p/code-list-new)]
+    (if build
+        (unless (= (len installers) 0)
+          (p/error "demo: no installer expected on an initial build"))
+        (do
+          (unless (and (= (len changes) 1)
+                       (= (len installers) 1)
+                       (p/code-eq (get (get changes 0) 0) `replace-body))
+            (p/error "demo: expected one same-signature body edit"))
+          (let [module (get (get installers 0) 0)
+                name (get (get changes 0) 1)]
+            (unless (or (and (p/code-eq module `demo.app)
+                             (or (p/code-eq name `run) (p/code-eq name `percent)))
+                        (and (p/code-eq module `demo.host) (p/code-eq name `report!)))
+              (p/error "demo: unexpected edit target")))))
+    (for helper (iter (plan/rows facts `Helpers))
+      (when (p/code-eq (get helper 0) `demo.app)
+        (unless (or (p/code-eq (get helper 2) `storage) (p/code-eq (get helper 2) `forwarder))
+          (p/error "demo: unknown generated helper"))
+        (p/code-list-push! infrastructure `(~(get helper 0) ~(get helper 1)))))
+    (for m (iter (plan/value facts `Program))
+      (let [id (get m 0)]
+        (when (p/code-eq id `demo.app) (set! app? true))
+        (when (or (p/code-eq id `demo.app) (p/code-eq id `demo.ticket))
+          (p/code-list-push! scope `(~id)))))
+    (when (and (p/code-session-active?) (= (len bodies) 0))
+      (p/error "demo: no application implementations"))
+    (when (and build (not app?))
+      (p/error "demo: expected the initial application"))
+    `((Scope ~@(p/code-list-done scope)) (Body ~@bodies)
+        (Omit ~@installers ~@(p/code-list-done infrastructure)))))
+
+(defn review [] (-> plan/Pass)
+  (plan/pass `(pass review
+                    (reads (Program one Modules)
+                           (Mode one Name)
+                           (Implementations many Module Binding Binding)
+                           (Helpers many Module Binding Name)
+                           (Publishers many Module Binding)
+                           (Changes many Name Code))
+                    (writes (Body map Binding Binding)
+                            (Omit many Module Binding)
+                            (Scope many Module)))
+             (p/fnptr-of choose)))

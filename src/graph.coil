@@ -1,0 +1,428 @@
+;;; The contract language. This module operates on declarations alone.
+;;; Planning does not need a callback, the program or an active session.
+(module interop.graph)
+(import "coil.primitive" :as p)
+(import "coil.slice" :use *)
+(import "coil.meta" :as meta)
+(import "coil.arraylist" :use [ArrayList])
+(import "interop.index" :as idx)
+
+(export Graph
+        prepare
+        describe
+        connections
+        ordered
+        links
+        validate-spec!
+        reads
+        writes
+        owns
+        same-schema?
+        builtins
+        position
+        prepare-rewrite
+        describe-rewrite)
+
+(defn text [(x Code)] (-> String)
+  (p/code-source x))
+
+(defn begins? [(x Code) (head Code)] (-> bool)
+  (and (p/code-list? x) (> (len x) 0) (p/code-eq (get x 0) head)))
+
+(defn named? [(x Code) (names Code)] (-> bool)
+  (block :found
+    (for name (iter names) (when (p/code-eq name x) (return-from :found true)))
+    false))
+
+;;; Contract names are data. Values of sort Binding keep the compiler's
+;;; syntax identity. In particular never use a printed name as a binding key.
+(defn schema! [(s Code)] (-> i64)
+  (unless (and (p/code-list? s)
+               (>= (len s) 3)
+               (p/code-sym? (get s 0))
+               (named? (get s 1) `(one maybe map many)))
+    (p/error (p/code-str "interop: malformed relation " (text s))))
+  (for [i 2 (len s)]
+    (unless (named? (get s i) `(Binding Module Name Text Int Modules Code))
+      (p/error (p/code-str "interop: unknown sort " (text (get s i))))))
+  (when (and (p/code-eq (get s 1) `map)
+             (not (named? (get s 2) `(Binding Name Module))))
+    (p/error (p/code-str "interop: a map key must be a Binding, Name or Module in " (text s))))
+  0)
+
+(defn reads [(spec Code)] (-> Code)
+  (if (begins? spec `source) `() (p/code-rest (get spec 2))))
+
+(defn writes [(spec Code)] (-> Code)
+  (if (begins? spec `check) `() (p/code-rest (get spec 3))))
+
+(defn clause [(spec Code) (key Code)] (-> Code)
+  (block :found
+    (for [i 2 (len spec)]
+      (when (begins? (get spec i) key)
+        (return-from :found (p/code-rest (get spec i)))))
+    `()))
+
+(defn owns [(spec Code)] (-> Code)
+  (clause spec `owns))
+
+(defn validate-spec! [(spec Code)] (-> i64)
+  (unless (and (p/code-list? spec)
+               (>= (len spec) 3)
+               (p/code-sym? (get spec 1))
+               (named? (get spec 0) `(pass source check))
+               (if (begins? spec `source)
+                   (and (begins? (get spec 2) `at)
+                        (= (len (get spec 2)) 2)
+                        (named? (get (get spec 2) 1)
+                                `(before-expand after-expand checked-transform)))
+                   (begins? (get spec 2) `reads))
+               (or (begins? spec `check)
+                   (and (>= (len spec) 4)
+                        (begins? (get spec 3) `writes)
+                        (> (len (get spec 3)) 1))))
+    (p/error (p/code-str "interop: expected a pass, source or check, got " (text spec))))
+  (when (p/code-eq (get spec 1) `compiler) (p/error "interop: compiler is reserved"))
+  (let [(mut at?) (begins? spec `source)
+        (mut owns?) false]
+    (for [i (if (begins? spec `check) 3 4) (len spec)]
+      (let [group (get spec i)]
+        (cond
+          (and (begins? group `owns) (> (len group) 1) (not owns?)) (set! owns? true)
+          (and (begins? group `at) (> (len group) 1) (not at?))
+          (do
+            (for [j 1 (len group)]
+              (unless (named? (get group j)
+                              `(before-expand after-expand checked-transform checked))
+                (p/error (p/code-str "interop: unknown phase " (text (get group j)))))
+              (for [k 1 j]
+                (when (p/code-eq (get group k) (get group j))
+                  (p/error "interop: repeated phase"))))
+            (set! at? true))
+          :else (p/error (p/code-str "interop: invalid or repeated clause " (text group)))))))
+  (let [resources (owns spec)]
+    (for [i 0 (len resources)]
+      (unless (p/code-sym? (get resources i))
+        (p/error "interop: expected a resource name"))
+      (for [j 0 i]
+        (when (p/code-eq (get resources i) (get resources j))
+          (p/error (p/code-str "interop: repeated resource " (text (get resources i))))))))
+  (for [i (if (begins? spec `source) 3 2) (if (begins? spec `check) 3 4)]
+    (let [group (get spec i)]
+      (for [j 1 (len group)]
+        (let [s (get group j)]
+          (schema! s)
+          (for [k 1 j]
+            (when (begins? (get group k) (get s 0))
+              (p/error (p/code-str "interop: repeated port "
+                                   (text (get s 0))
+                                   " in "
+                                   (text (get spec 1))))))))))
+  0)
+
+(defn builtins [] (-> Code)
+  `((Program one Modules) (Mode one Name) (Options one Code) (Phase one Name)))
+
+(defn same-schema? [(a Code) (b Code)] (-> bool)
+  (block :answer
+    (when (!= (len a) (len b)) (return-from :answer false))
+    (for [i 0 (len a)]
+      (unless (p/code-eq (get a i) (get b i)) (return-from :answer false)))
+    true))
+
+;;; A port has one slot, one schema and one writer. A writer of -1 denotes
+;;; Coil. Pass indices always refer to the original declaration list.
+(defstruct Graph
+  [(specs Code)
+   (ports idx/Index)
+   (schemas (ArrayList Code))
+   (writers (ArrayList i64))
+   (order (ArrayList i64))])
+
+(defn position [(graph (ref Graph)) (name Code)] (-> i64)
+  (idx/position (field graph ports) name))
+
+(defn owner [(graph (ref Graph)) (id i64)] (-> Code)
+  (if (< id 0) `compiler (get (get (.specs graph) id) 1)))
+
+(defn register! [(graph (mut Graph)) (writer i64) (schema Code)] (-> i64)
+  (let [key (get schema 0)]
+    (unless (idx/add! (mut (.ports graph)) key)
+      (let [previous (get (.writers graph) (position graph key))]
+        (p/error (p/code-str "interop: multiple writers for "
+                             (text key)
+                             " ("
+                             (text (owner graph previous))
+                             ", "
+                             (text (owner graph writer))
+                             ")"))))
+    (push! (mut (.schemas graph)) schema)
+    (push! (mut (.writers graph)) writer)))
+
+(defn index! [(graph (mut Graph)) (specs Code)] (-> i64)
+  (let [(mut names) (idx/create false)
+        (mut resources) (idx/create false)
+        (mut holders) (ArrayList::new [i64] (meta/expansion-allocator))]
+    (for schema (iter (builtins)) (register! (mut graph) -1 schema))
+    (for [i 0 (len specs)]
+      (let [s (get specs i)]
+        (validate-spec! s)
+        (unless (idx/add! (mut names) (get s 1))
+          (p/error (p/code-str "interop: duplicate pass " (text (get s 1)))))
+        (for key (iter (owns s))
+          (unless (idx/add! (mut resources) key)
+            (let [previous (get holders (idx/position (mut resources) key))]
+              (p/error (p/code-str "interop: "
+                                   (text key)
+                                   " claimed by "
+                                   (text (owner graph previous))
+                                   " and "
+                                   (text (get s 1))))))
+          (push! (mut holders) i))
+        (let [out (writes s)] (for port (iter out) (register! (mut graph) i port)))))
+    0))
+
+(defn validate-pins! [(graph (ref Graph)) (pins Code)] (-> i64)
+  (unless (p/code-list? pins) (p/error "interop: expected a list of writer pins"))
+  (let [(mut seen) (idx/create false)]
+    (for pin (iter pins)
+      (unless (and (p/code-list? pin)
+                   (= (len pin) 2)
+                   (p/code-sym? (get pin 0))
+                   (p/code-sym? (get pin 1)))
+        (p/error "interop: expected (relation provider)"))
+      (let [key (get pin 0)
+            at (position graph key)]
+        (unless (idx/add! (mut seen) key)
+          (p/error (p/code-str "interop: repeated writer pin for " (text key))))
+        (unless (and (>= at 0) (p/code-eq (owner graph (get (.writers graph) at)) (get pin 1)))
+          (p/error (p/code-str "interop: required writer for "
+                               (text key)
+                               " is "
+                               (text (get pin 1))))))))
+  0)
+
+;;; Validate a read and return its provider. An optional input must have a
+;;; writer even if that writer later supplies zero rows.
+(defn producer [(graph (ref Graph)) (reader Code) (port Code)] (-> i64)
+  (let [name (get port 0)
+        at (position graph name)]
+    (when (< at 0)
+      (p/error (p/code-str "interop: " (text reader) " needs " (text name) " with no writer")))
+    (let [schema (get (.schemas graph) at)
+          writer (get (.writers graph) at)]
+      (unless (same-schema? schema port)
+        (p/error (p/code-str "interop: "
+                             (text reader)
+                             " needs "
+                             (text port)
+                             " but "
+                             (text (owner graph writer))
+                             " provides "
+                             (text schema))))
+      writer)))
+
+;;; Kahn's algorithm with a min-heap of ready passes. The lexical tie-break
+;;; is independent of registration order. Each edge is visited only once.
+(defstruct Ready [(name String) (id i64)])
+
+(defstruct Edge [(reader i64) (next i64)])
+
+(defn offer! [(heap (mut (ArrayList Ready))) (entry Ready)] (-> i64)
+  (let [(mut i) (len (load heap))]
+    (push! (mut heap) entry)
+    (while (> i 0)
+      (let [parent (/ (- i 1) 2)
+            other (get (load heap) parent)]
+        (unless (< (.name entry) (.name other)) (break))
+        (set! (mut heap) i other)
+        (set! i parent)))
+    (set! (mut heap) i entry)))
+
+(defn take! [(heap (mut (ArrayList Ready)))] (-> i64)
+  (let [smallest (get (load heap) 0)
+        last (match (pop! (mut heap)) (Some [x] x) (None [] (panic "empty ready queue")))
+        n (len (load heap))
+        (mut i) 0]
+    (loop (let [left (+ (* 2 i) 1)
+                right (+ left 1)]
+            (when (>= left n) (break))
+            (let [child
+                    (if (and (< right n)
+                             (< (.name (get (load heap) right)) (.name (get (load heap) left))))
+                        right
+                        left)
+                  item (get (load heap) child)]
+              (unless (< (.name item) (.name last)) (break))
+              (set! (mut heap) i item)
+              (set! i child))))
+    (when (> n 0) (set! (mut heap) i last))
+    (.id smallest)))
+
+;;; Every blocked pass has an input whose writer is also blocked. Walk
+;;; backwards to the first repeated pass and report just that cycle.
+(defn cycle! [(graph (ref Graph)) (specs Code) (counts (ref (ArrayList i64)))] (-> i64)
+  (let [a (meta/expansion-allocator)
+        (mut trail) (ArrayList::new [String] a)
+        (mut seen) (ArrayList::new [i64] a)
+        (mut here) -1]
+    (for [i 0 (len specs)]
+      (push! (mut seen) -1)
+      (when (> (get (load counts) i) 0) (set! here i)))
+    (while (< (get seen here) 0)
+      (set! (mut seen) here (len trail))
+      (let [s (get specs here)]
+        (for port (iter (reads s))
+          (let [writer (producer graph (get s 1) port)]
+            (when (and (>= writer 0) (> (get (load counts) writer) 0))
+              (push! (mut trail)
+                     (p/code-str (text (get s 1))
+                                 " needs "
+                                 (text (get port 0))
+                                 " from "
+                                 (text (owner graph writer))))
+              (set! here writer)
+              (break))))))
+    (let [(mut message) "interop: cycle blocks "]
+      (for [i (get seen here) (len trail)]
+        (let [join (if (= i (get seen here)) "" ", ")]
+          (set! message (p/code-str message join (get trail i)))))
+      (p/error message))))
+
+(defn sort! [(graph (mut Graph)) (specs Code)] (-> i64)
+  (let [a (meta/expansion-allocator)
+        (mut heads) (ArrayList::new [i64] a)
+        (mut edges) (ArrayList::new [Edge] a)
+        (mut counts) (ArrayList::new [i64] a)
+        (mut ready) (ArrayList::new [Ready] a)]
+    (for [i 0 (len specs)] (push! (mut heads) -1))
+    (for [i 0 (len specs)]
+      (let [s (get specs i)
+            name (get s 1)
+            (mut n) 0]
+        (for port (iter (reads s))
+          (let [writer (producer graph name port)]
+            (when (>= writer 0)
+              (push! (mut edges) (Edge :reader i :next (get heads writer)))
+              (set! (mut heads) writer (- (len edges) 1))
+              (set! n (+ n 1)))))
+        (push! (mut counts) n)
+        (when (= n 0) (offer! (mut ready) (Ready :id i :name (text name))))))
+    (while (> (len ready) 0)
+      (let [id (take! (mut ready))
+            (mut at) (get heads id)]
+        (push! (mut (.order graph)) id)
+        (while (>= at 0)
+          (let [edge (get edges at)
+                reader (.reader edge)
+                left (- (get counts reader) 1)]
+            (set! (mut counts) reader left)
+            (when (= left 0)
+              (offer! (mut ready) (Ready :id reader :name (text (owner graph reader)))))
+            (set! at (.next edge))))))
+    (when (!= (len (.order graph)) (len specs)) (cycle! graph specs (mut counts)))
+    0))
+
+(defn prepare-at [(pins Code) (specs Code) (phase Code)] (-> Graph)
+  (unless (p/code-list? specs) (p/error "interop: expected a list of declarations"))
+  (let [a (meta/expansion-allocator)
+        (mut graph)
+          (Graph
+            :specs specs
+            :ports (idx/create false)
+            :schemas (ArrayList::new [Code] a)
+            :writers (ArrayList::new [i64] a)
+            :order (ArrayList::new [i64] a))]
+    (index! (mut graph) specs)
+    (for s (iter specs)
+      (unless (begins? s `source)
+        (let [allowed (clause s `at)]
+          (when (and (> (len allowed) 0) (not (named? phase allowed)))
+            (p/error (p/code-str "interop: "
+                                 (text (get s 1))
+                                 " cannot run at "
+                                 (text phase)
+                                 ". Allowed phases "
+                                 (text allowed)))))))
+    (validate-pins! (mut graph) pins)
+    (sort! (mut graph) specs)
+    graph))
+
+(defn prepare [(pins Code) (specs Code)] (-> Graph)
+  (prepare-at pins specs `checked))
+
+(defn ordered [(graph (ref Graph))] (-> Code)
+  (let [out (p/code-list-new)]
+    (for i (iter (.order graph)) (p/code-list-push! out (get (.specs graph) i)))
+    (p/code-list-done out)))
+
+(defn links [(graph (ref Graph))] (-> Code)
+  (let [out (p/code-list-new)]
+    (for s (iter (ordered graph))
+      (for port (iter (reads s))
+        (let [key (get port 0)
+              id (get (.writers graph) (position graph key))]
+          (p/code-list-push! out `(~(owner graph id) ~key ~(get s 1))))))
+    (p/code-list-done out)))
+
+;;; These accept only data. Use interop.plan for executable registrations.
+(defn describe [(pins Code) (specs Code)] (-> Code)
+  (let [(mut g) (prepare pins specs)] (ordered (mut g))))
+
+(defn connections [(pins Code) (specs Code)] (-> Code)
+  (let [(mut g) (prepare pins specs)] (links (mut g))))
+
+(defn rank [(at Code)] (-> i64)
+  (unless (and (begins? at `at) (= (len at) 2))
+    (p/error "interop: expected (at phase) or a source declaration"))
+  (let [phase (get at 1)]
+    (cond
+      (p/code-eq phase `before-expand) 0
+      (p/code-eq phase `after-expand) 1
+      (p/code-eq phase `checked-transform) 2
+      :else (p/error (p/code-str "interop: unknown phase " (text phase))))))
+
+(defn require-output! [(g (ref Graph)) (port Code)] (-> i64)
+  (let [at (position g (get port 0))]
+    (unless (and (>= at 0) (same-schema? port (get (.schemas g) at)))
+      (p/error (p/code-str "interop: transform needs output " (text port)))))
+  0)
+
+;;; BOUNDARY is the transform's source contract, or just (at phase)
+;;; when no facts are to be exported beyond this invocation.
+(defn prepare-rewrite [(pins Code)
+                       (specs Code)
+                       (forms Code)
+                       (boundary Code)] (-> Graph)
+  (let [publishes (begins? boundary `source)
+        stage (if publishes (do (validate-spec! boundary) (get boundary 2)) boundary)
+        phase (rank stage)
+        (mut g) (prepare-at pins specs (get stage 1))]
+    (unless (p/code-sym? forms) (p/error "interop: expected an output relation name"))
+    (require-output! (mut g) `(~forms one Modules))
+    (for s (iter specs)
+      (when (and (begins? s `source) (>= (rank (get s 2)) phase))
+        (p/error (p/code-str "interop: "
+                             (text (get s 1))
+                             " is unavailable "
+                             (text stage)
+                             ". Sources must come from an earlier phase."))))
+    (when publishes
+      (let [resources (owns boundary)]
+        (for s (iter specs)
+          (if (begins? s `source)
+              (do
+                (when (p/code-eq (get s 1) (get boundary 1))
+                  (p/error "interop: a transform cannot reuse an input publication name"))
+                (for r (iter (owns s))
+                  (when (named? r resources)
+                    (p/error (p/code-str "interop: transform and input both claim " (text r))))))
+              (for r (iter (owns s))
+                (unless (named? r resources)
+                  (p/error (p/code-str "interop: missing transform claim for " (text r))))))))
+      (for port (iter (writes boundary)) (require-output! (mut g) port)))
+    g))
+
+(defn describe-rewrite [(pins Code) (specs Code) (forms Code) (boundary Code)] (-> Code)
+  (let [(mut g) (prepare-rewrite pins specs forms boundary)]
+    (ordered (mut g))))

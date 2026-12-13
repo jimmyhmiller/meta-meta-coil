@@ -1,0 +1,9 @@
+(module demo.app)
+(import "demo.host" :use [Progress trace!])
+(import "demo.ticket" :use [Ticket redeem])
+
+(defn percent [] (-> i64)
+  75)
+
+(defn run [(p Progress)] (-> i64)
+  (Progress::report! p (percent)))

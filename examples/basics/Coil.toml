@@ -1,0 +1,6 @@
+[package]
+name = "example"
+entry = "src/main.coil"
+
+[dependencies]
+interop = { path = "../.." }

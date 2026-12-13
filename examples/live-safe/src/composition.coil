@@ -1,0 +1,12 @@
+(module demo.composition)
+(import "interop.session" :as state)
+(import "interop.publication" :as publication)
+(import "live.interop" :as replacements)
+(import "demo.pipeline" :as pipeline)
+
+(defn check [(modules Code)] (-> Code)
+  (if (state/active?)
+      (pipeline/check modules `live.publication (replacements/pass))
+      (pipeline/check modules `direct (publication/direct))))
+
+(checker check)

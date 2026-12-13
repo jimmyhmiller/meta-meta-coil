@@ -1,0 +1,52 @@
+;;; A small checked analysis for consumers interested in ordinary function
+;;; bodies. Index the syntax the project exposed, including unwrapped code.
+;;; In a live edit this is the current submission, not the accepted program.
+(module interop.functions)
+(import "interop.define" :use [define])
+(import "interop.index" :as idx)
+(import "interop.view" :as view)
+(import "coil.primitive" :as p)
+(import "coil.meta" :as meta)
+(import "coil.slice" :use *)
+
+(export pass uses-public?)
+
+;;; Does this exact function depend on the ordinary public function NAME?
+;;; Unmarked names in a forward query may inherit the querying form's
+;;; context. Start with a public name instead and compare each returned
+;;; caller to the actual binding. NAME is a public Name, never a fresh ID.
+(defn uses-public? [(caller Code) (name Code)] (-> bool)
+  (block :answer
+    (let [public (p/syntax->datum name)]
+      (for row (iter (meta/answered (meta/dependents public)))
+        (when (and (p/code-eq (get row 1) `function)
+                   (p/bound-identifier=? caller (get row 0)))
+          (return-from :answer true))))
+    false))
+
+;;; Each row carries an exact qualified identifier, its module, the form
+;;; (for source diagnostics), and all of Coil's dependency records, unchanged.
+(define pass
+        (pass functions
+              (reads (Surface one Modules) (Scope many Module))
+              (writes (Functions map Binding Module Code Code))
+              (at checked-transform checked))
+        (let [(mut selected) (idx/create false)
+              rows (p/code-list-new)]
+          (for name (iter Scope) (idx/add! (mut selected) name))
+          (for m (iter Surface)
+            (let [module (get m 0)]
+              (when (>= (idx/position (mut selected) module) 0)
+                (for f (iter (p/code-rest m))
+                  (when (and (p/code-list? f)
+                             (> (len f) 1)
+                             (p/code-eq (get f 0) `defn*)
+                             (p/code-sym? (get f 1)))
+                    (let [id (view/qualified module (get f 1))
+                          facts
+                            (match (meta/dependencies id)
+                              (p/Answer [data] data)
+                              (_ (p/error (p/code-str "interop: no checked function "
+                                                      (p/code-source id)))))]
+                      (p/code-list-push! rows `(~id ~module ~f ~facts))))))))
+          `((Functions ~@(p/code-list-done rows)))))

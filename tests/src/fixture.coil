@@ -1,0 +1,129 @@
+(module tests.fixture)
+(import "interop.plan" :as plan)
+(import "coil.primitive" :as p)
+(import "coil.slice" :use *)
+
+;;; A tiny dataflow with no knowledge of application policy or live updates.
+(defn example [] (-> String)
+  (p/lint-param "test.case" "good"))
+
+(defn produce [(facts Code)] (-> Code)
+  (let [c (example)]
+    (cond
+      (= c "missing-result") `()
+      (= c "extra-result") `((Seed (40)) (Other (1)))
+      (= c "repeated-result") `((Seed (40)) (Seed (41)))
+      (= c "bad-value") `((Seed (forty)))
+      (= c "bad-row") `((Seed (40 41)))
+      (= c "bad-count") `((Seed (40) (41)))
+      (= c "bad-read") (plan/rows facts `Program)
+      (= c "bad-key") `((Seed (same 40) (same 41)))
+      (= c "bad-optional") `((Seed (40) (41)))
+      (= c "identity")
+      (let [a (p/fresh-identifier "same")
+            b (p/fresh-identifier "same")]
+        (unless (and (p/code-eq a b) (not (p/bound-identifier=? a b)))
+          (p/error "fixture must have two identities with the same spelling"))
+        (p/warn a "two distinct keys named same")
+        `((Seed (~a 40) (~b 41))))
+      :else `((Seed (40))))))
+
+(defn add [(facts Code)] (-> Code)
+  (unless (and (= (len facts) 1) (p/code-eq (plan/value facts `Seed) `40))
+    (p/error "bad input projection"))
+  `((Answer (42))))
+
+(defn confirm [(facts Code)] (-> Code)
+  (unless (and (= (len facts) 3)
+               (p/code-eq (plan/value facts `Phase) `checked)
+               (p/code-eq (plan/value facts `Mode) `build)
+               (p/code-eq (plan/value facts `Answer) `42))
+    (p/error "did not observe the computed answer"))
+  (p/warn (plan/value facts `Answer) "contract check observed 42")
+  `())
+
+(defn never [(facts Code)] (-> Code)
+  (p/error "callback ran before the graph was validated"))
+
+(defn checker-impl [(modules Code)] (-> Code)
+  (let [c (example)
+        output
+          (cond
+            (or (= c "bad-key") (= c "identity")) `(Seed map Binding Int)
+            (= c "bad-optional") `(Seed maybe Int)
+            (= c "bad-sort") `(Seed one Unknown)
+            :else `(Seed one Int))
+        start (plan/pass `(pass source (reads) (writes ~output)) (p/fnptr-of produce))
+        middle
+          (plan/pass `(pass add (reads (Seed one Int)) (writes (Answer one Int)))
+                     (p/fnptr-of add))
+        end
+          (plan/pass `(check confirm (reads (Mode one Name) (Phase one Name) (Answer one Int)))
+                     (p/fnptr-of confirm))]
+    (cond
+      (= c "plan")
+      (let [ordered (plan/describe `((Seed source)) [end middle start])]
+        (unless (and (p/code-eq (get (get ordered 0) 1) `source)
+                     (p/code-eq (get (get ordered 1) 1) `add)
+                     (p/code-eq (get (get ordered 2) 1) `confirm))
+          (p/error "unexpected plan order"))
+        (p/warn ordered "source then add then confirm")
+        `0)
+      (= c "claim")
+      (plan/describe `()
+                     [(plan/pass `(pass lower (reads) (writes (A one Int)) (owns SessionState))
+                                 (p/fnptr-of never))
+                      (plan/pass `(pass profile
+                                        (reads)
+                                        (writes (B one Int))
+                                        (owns SessionState))
+                                 (p/fnptr-of never))])
+      (= c "preflight")
+      (plan/run modules
+                `()
+                `()
+                [(plan/pass `(check early (reads)) (p/fnptr-of never))
+                 (plan/given `late `((Bad one Text)) `((Bad (123))))])
+      (= c "duplicate")
+      (plan/run modules
+                `()
+                `()
+                [start (plan/pass `(pass other (reads) (writes ~output)) (p/fnptr-of never))])
+      (= c "duplicate-name") (plan/run modules `() `() [start start])
+      (= c "bad-port")
+      (plan/run modules
+                `()
+                `()
+                [(plan/pass `(check invalid (reads (Mode one Name) (Mode one Name)))
+                            (p/fnptr-of never))])
+      (= c "malformed")
+      (plan/run modules `() `() [(plan/pass `(pass bad (reads) (writes)) (p/fnptr-of never))])
+      (= c "compiler")
+      (plan/run modules
+                `()
+                `()
+                [(plan/pass `(pass replace (reads) (writes (Program one Modules)))
+                            (p/fnptr-of never))])
+      (= c "unbound") (plan/run modules `() `() [end])
+      (= c "conflict")
+      (plan/run modules
+                `()
+                `()
+                [start
+                 (plan/pass `(check check-text (reads (Seed one Text))) (p/fnptr-of never))])
+      (= c "cycle")
+      (plan/run modules
+                `()
+                `()
+                [(plan/pass `(check early (reads)) (p/fnptr-of never))
+                 (plan/pass `(pass loop (reads (Answer one Int)) (writes ~output))
+                            (p/fnptr-of never))
+                 middle])
+      (= c "pin") (plan/run modules `() `((Seed someone-else)) [start])
+      (= c "good") (plan/run modules `() `((Seed source)) [end middle start])
+      :else (plan/run modules `() `() [start]))))
+
+(checker checker-impl)
+
+(defn main [] (-> i64)
+  0)

@@ -1,0 +1,28 @@
+;;; A second stateful producer. It has no imports from Live or Safe.
+(module demo.history)
+(import "interop.plan" :as plan)
+(import "interop.session" :as state)
+(import "coil.primitive" :as p)
+(import "coil.phase" :as phase)
+
+(export pass contract)
+
+(defn contract [] (-> Code)
+  `(source demo.history
+           (at after-expand)
+           (writes (Generation one Int))
+           (owns demo.history)))
+
+(defn track [(modules Code)] (-> Code)
+  (when (state/active?)
+    (let [next (+ 1 (p/code-int (state/accepted `demo.history `0)))]
+      (state/stage! `demo.history `~next)
+      (plan/publish! (contract) `((Generation (~next))))))
+  `(do ~@modules))
+
+(defn pass [] (-> plan/Pass)
+  (if (state/active?)
+      (plan/source (contract))
+      (plan/given `demo.history `((Generation one Int)) `((Generation (1))))))
+
+(transform track :phase (phase/AfterExpand) :modules (phase/OwnModules))

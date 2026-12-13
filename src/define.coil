@@ -1,0 +1,48 @@
+;;; Attach an implementation to a contract. The name of every input becomes
+;;; a lexical binding. The generated constructor remains an ordinary Coil
+;;; function, so a project can export, parameterize or inspect it.
+(module interop.define)
+(import "coil.primitive" :as p)
+(import "coil.slice" :use *)
+(import "interop.plan" :as plan)
+
+(export define optional)
+
+(defn optional [(facts Code) (name Code) (scalar bool)] (-> (Option Code))
+  (let [rows (plan/rows facts name)]
+    (cond
+      (= (len rows) 0) (None)
+      (= (len rows) 1) (Some (if scalar (get (get rows 0) 0) (get rows 0)))
+      :else (p/error "interop: expected zero or one row"))))
+
+(defn access [(args Code) (port Code)] (-> Code)
+  (let [name `(quote ~(get port 0))
+        card (get port 1)
+        scalar (= 3 (len port))]
+    (cond
+      (p/code-eq card `one) (if scalar `(plan/value ~args ~name) `(plan/single ~args ~name))
+      (p/code-eq card `maybe) `(optional ~args ~name ~scalar)
+      (and (p/code-eq card `many) scalar) `(plan/column ~args ~name)
+      :else `(plan/rows ~args ~name))))
+
+;;; (define ownership (check safe.ownership (reads (Scope many Module))) ...)
+;;; expands to a zero-argument constructor and a hygienic callback. A pass
+;;; returns its named relations. A check reports diagnostics and has no output.
+(defn define [(name Code) (spec Code) & (body Code)] (-> Code)
+  (plan/validate-spec! spec)
+  (when (p/code-eq (get spec 0) `source)
+    (p/error "interop: define takes a pass or check. A source uses plan/publish!"))
+  (unless (and (p/code-sym? name) (> (len body) 0))
+    (p/error "interop: define expects a constructor name and a body"))
+  (let [execute (p/fresh-identifier (p/code-str (p/code-sym name) "-implementation"))
+        args (p/fresh-identifier "inputs")
+        binds (p/code-list-new)
+        end (if (p/code-eq (get spec 0) `check) `((quote ())) `())]
+    (for port (iter (p/code-rest (get spec 2)))
+      (p/code-list-push! binds (get port 0))
+      (p/code-list-push! binds (access args port)))
+    `(do
+       (defn ~execute [(~args Code)] (-> Code)
+         (let [~@(p/code-list-done binds)] ~@body ~@end))
+       (defn ~name [] (-> plan/Pass)
+         (plan/pass (quote ~spec) (p/fnptr-of ~execute))))))

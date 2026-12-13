@@ -1,0 +1,84 @@
+;;; Human-readable and Graphviz presentations of the same plan. They take
+;;; declarations, so tools can use them without the implementation functions.
+(module interop.explain)
+(import "coil.primitive" :as p)
+(import "coil.meta" :as meta)
+(import "coil.slice" :use *)
+(import "coil.string" :use [StringBuilder])
+(import "interop.graph" :as graph)
+
+(export text dot)
+
+(defn pinned? [(pins Code) (name Code)] (-> bool)
+  (block :answer
+    (for pair (iter pins)
+      (when (p/code-eq name (get pair 0)) (return-from :answer true)))
+    false))
+
+(defn text [(pins Code) (specs Code)] (-> String)
+  (let [(mut g) (graph/prepare pins specs)
+        links (graph/links (mut g))
+        (mut cursor) 0
+        (mut out) (StringBuilder::new (meta/expansion-allocator))]
+    (for s (iter (graph/ordered (mut g)))
+      (push-str! (mut out) (p/code-str (p/code-sym (get s 0)) " " (p/code-sym (get s 1))))
+      (for part (iter (p/code-rest (p/code-rest s)))
+        (when (or (p/code-eq (get part 0) `at) (p/code-eq (get part 0) `owns))
+          (push-str! (mut out) (p/code-str " " (p/code-source part)))))
+      (push-str! (mut out) "\n")
+      (for port (iter (graph/reads s))
+        (let [name (get (get links cursor) 0)]
+          (push-str! (mut out)
+                     (p/code-str "  reads  "
+                                 (p/code-source port)
+                                 " from "
+                                 (p/code-sym name)
+                                 (if (pinned? pins (get port 0)) " [pinned]" "")
+                                 "\n"))
+          (set! cursor (+ cursor 1))))
+      (for port (iter (graph/writes s))
+        (push-str! (mut out) (p/code-str "  writes " (p/code-source port) "\n"))))
+    (finish! (mut out))))
+
+(defn quoted [(sym Code)] (-> String)
+  (let [s (p/code-sym sym)] (p/code-source `~s)))
+
+(defn dot [(pins Code) (specs Code)] (-> String)
+  (let [(mut g) (graph/prepare pins specs)
+        order (graph/ordered (mut g))
+        (mut out) (StringBuilder::new (meta/expansion-allocator))]
+    (push-str! (mut out)
+               "digraph plan {\n  rankdir=LR; bgcolor=\"white\"; pad=\"0.22\"; nodesep=\"0.55\"; ranksep=\"0.48\";\n")
+    (push-str! (mut out)
+               "  node [shape=box style=\"rounded,filled\" fontname=\"Helvetica\" fontcolor=\"#17263b\" color=\"#536883\" margin=\"0.15,0.1\"];\n")
+    (push-str! (mut out)
+               "  edge [fontname=\"Helvetica\" fontsize=11 fontcolor=\"#49546b\" color=\"#78869d\" arrowsize=0.65];\n")
+    (push-str! (mut out) "  {rank=same;")
+    (for s (iter order)
+      (when (p/code-eq (get s 0) `check)
+        (push-str! (mut out) (p/code-str " " (quoted (get s 1)) ";"))))
+    (push-str! (mut out) "}\n  compiler [fillcolor=\"#edf1f8\"];\n")
+    (for s (iter order)
+      (let [color
+              (cond
+                (p/code-eq (get s 0) `source) "#d9efff"
+                (p/code-eq (get s 0) `check) "#c8f3de"
+                :else "#fff0cc")]
+        (push-str! (mut out)
+                   (p/code-str "  "
+                               (quoted (get s 1))
+                               " [fillcolor=\""
+                               color
+                               "\"];\n"))))
+    (for edge (iter (graph/links (mut g)))
+      (push-str! (mut out)
+                 (p/code-str "  "
+                             (quoted (get edge 0))
+                             " -> "
+                             (quoted (get edge 2))
+                             " [label="
+                             (quoted (get edge 1))
+                             (if (pinned? pins (get edge 1)) " penwidth=1.6" "")
+                             "];\n")))
+    (push-str! (mut out) "}\n")
+    (finish! (mut out))))

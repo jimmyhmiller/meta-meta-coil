@@ -1,0 +1,375 @@
+;;; A pass has a data contract and an ordinary Coil implementation. Each
+;;; registered function receives exactly its declared input relations.
+(module interop.plan)
+(import "coil.primitive" :as p)
+(import "coil.cc" :as cc)
+(import "coil.slice" :use *)
+(import "coil.meta" :as meta)
+(import "coil.arraylist" :use [ArrayList])
+(import "interop.graph" :as graph)
+(import "interop.session" :as session)
+(import "interop.index" :as idx)
+
+(export Pass
+        validate-spec!
+        pass
+        source
+        publish!
+        given
+        instance
+        contract
+        declarations
+        describe
+        evaluate
+        run
+        rewrite
+        describe-rewrite
+        connections
+        rows
+        single
+        value
+        column
+        unary)
+
+(defsum Action
+  (Callback [(execute (fnptr (cc/C) [Code] Code))])
+  (Publication [])
+  (Literal [(facts Code)]))
+
+;;; The public schema participates in graph construction. The original
+;;; schema is what the implementation was written against.
+(defstruct Pass [(spec Code) (local Code) (action Action)])
+
+;;; Pair a pass or check declaration with an ordinary compile-time function.
+(defn pass [(spec Code) (execute (fnptr (cc/C) [Code] Code))] (-> Pass)
+  (when (begins? spec `source)
+    (p/error "interop: register a phase publication with source"))
+  (Pass
+    :spec spec
+    :local spec
+    :action (Callback execute)))
+
+;;; Supply static facts through the same schema checks used by a callback.
+(defn given [(name Code) (ports Code) (facts Code)] (-> Pass)
+  (unless (p/code-list? ports) (p/error "interop: expected a list of output ports"))
+  (let [spec `(pass ~name (reads) (writes ~@ports))]
+    (Pass
+      :spec spec
+      :local spec
+      :action (Literal facts))))
+
+;;; Receive a transform's output from this compiler submission. The
+;;; transform uses the very same declaration when calling publish!.
+(defn source [(spec Code)] (-> Pass)
+  (unless (begins? spec `source) (p/error "interop: expected a source declaration"))
+  (Pass
+    :spec spec
+    :local spec
+    :action (Publication)))
+
+(defn contract [(item Pass)] (-> Code)
+  (.spec item))
+
+(defn text [(x Code)] (-> String)
+  (p/code-source x))
+
+(defn begins? [(x Code) (head Code)] (-> bool)
+  (and (p/code-list? x) (> (len x) 0) (p/code-eq (get x 0) head)))
+
+(defn validate-spec! [(spec Code)] (-> i64)
+  (graph/validate-spec! spec))
+
+(defn relation [(facts Code) (name Code)] (-> Code)
+  (block :found
+    (for fact (iter facts)
+      (when (begins? fact name) (return-from :found fact)))
+    `()))
+
+(defn rows [(facts Code) (name Code)] (-> Code)
+  (let [r (relation facts name)]
+    (when (= (len r) 0) (p/error (p/code-str "interop: unavailable input " (text name))))
+    (p/code-rest r)))
+
+(defn single [(facts Code) (name Code)] (-> Code)
+  (let [rs (rows facts name)]
+    (unless (= (len rs) 1)
+      (p/error (p/code-str "interop: expected one row for " (text name))))
+    (get rs 0)))
+
+(defn value [(facts Code) (name Code)] (-> Code)
+  (let [row (single facts name)]
+    (unless (= (len row) 1)
+      (p/error (p/code-str "interop: expected one column for " (text name))))
+    (get row 0)))
+
+;;; Convert between a list of terms and rows of a one-column relation.
+(defn unary [(values Code)] (-> Code)
+  (let [out (p/code-list-new)]
+    (for v (iter values) (p/code-list-push! out `(~v)))
+    (p/code-list-done out)))
+
+(defn column [(facts Code) (name Code)] (-> Code)
+  (let [out (p/code-list-new)]
+    (for row (iter (rows facts name))
+      (unless (= (len row) 1)
+        (p/error (p/code-str "interop: expected one column for " (text name))))
+      (p/code-list-push! out (get row 0)))
+    (p/code-list-done out)))
+
+;;; Get the project schemas, independent of the implementation functions.
+(defn declarations [(passes (slice Pass))] (-> Code)
+  (let [out (p/code-list-new)]
+    (for item (iter passes) (p/code-list-push! out (.spec item)))
+    (p/code-list-done out)))
+
+;;; Rename only the relation header. Data and compiler identities travel
+;;; intact, even when several callbacks use the same local vocabulary.
+(defn label [(row Code) (name Code)] (-> Code)
+  (if (p/code-eq (get row 0) name) row `(~name ~@(p/code-rest row))))
+
+(defn ports-as [(ports Code) (links Code)] (-> Code)
+  (let [out (p/code-list-new)]
+    (p/code-list-push! out (get ports 0))
+    (for port (iter (p/code-rest ports))
+      (let [link (relation links (get port 0))]
+        (p/code-list-push! out (if (= (len link) 0) port (label port (get link 1))))))
+    (p/code-list-done out)))
+
+;;; Give a pass a project-local name and connect (local project) ports.
+;;; Names not listed keep their spelling. Rewiring never renames a state
+;;; claim or changes where an earlier phase published its facts.
+(defn instance [(name Code) (item Pass) (links Code)] (-> Pass)
+  (let [spec (.spec item)
+        out (p/code-list-new)]
+    (validate-spec! spec)
+    (unless (p/code-list? links) (p/error "interop: expected a list of connections"))
+    (for [i 0 (len links)]
+      (let [link (get links i)]
+        (unless (and (p/code-list? link)
+                     (= (len link) 2)
+                     (p/code-sym? (get link 0))
+                     (p/code-sym? (get link 1)))
+          (p/error "interop: a connection is (local-name project-name)"))
+        (let [key (get link 0)]
+          (unless (or (> (len (relation (graph/reads spec) key)) 0)
+                      (> (len (relation (graph/writes spec) key)) 0))
+            (p/error (p/code-str "interop: no port " (text key) " on " (text (get spec 1)))))
+          (for [j 0 i]
+            (when (begins? (get links j) key)
+              (p/error (p/code-str "interop: repeated connection for " (text key))))))))
+    (p/code-list-push! out (get spec 0))
+    (p/code-list-push! out name)
+    (for [i 2 (len spec)]
+      (let [group (get spec i)]
+        (p/code-list-push! out
+                           (if (or (begins? group `writes) (begins? group `reads))
+                               (ports-as group links)
+                               group))))
+    (let [connected (p/code-list-done out)]
+      (validate-spec! connected)
+      (Pass
+        :spec connected
+        :local (.local item)
+        :action (.action item)))))
+
+;;; Validate the whole graph before invoking the first callback.
+(defn prepare [(passes (slice Pass)) (pins Code)] (-> graph/Graph)
+  (graph/prepare pins (declarations passes)))
+
+(defn modules? [(ms Code)] (-> bool)
+  (block :ok
+    (unless (p/code-list? ms) (return-from :ok false))
+    (for m (iter ms)
+      (unless (and (p/code-list? m) (> (len m) 0) (p/code-sym? (get m 0)))
+        (return-from :ok false)))
+    true))
+
+(defn kind? [(sort Code) (v Code)] (-> bool)
+  (cond
+    (p/code-eq sort `Code) true
+    (p/code-eq sort `Modules) (modules? v)
+    (p/code-eq sort `Text) (p/code-string? v)
+    (p/code-eq sort `Int) (p/code-int? v)
+    :else (p/code-sym? v)))
+
+(defn data! [(schema Code) (result Code)] (-> i64)
+  (let [name (get schema 0)
+        card (get schema 1)
+        count (- (len result) 1)
+        (mut keys) (idx/create (p/code-eq (get schema 2) `Binding))]
+    (when (or (and (p/code-eq card `one) (!= count 1))
+              (and (p/code-eq card `maybe) (> count 1)))
+      (p/error (p/code-str "interop: wrong row count for " (text name))))
+    (for [i 1 (len result)]
+      (let [row (get result i)]
+        (unless (and (p/code-list? row) (= (len row) (- (len schema) 2)))
+          (p/error (p/code-str "interop: wrong row shape for " (text name))))
+        (for [j 0 (len row)]
+          (let [sort (get schema (+ j 2))]
+            (unless (kind? sort (get row j))
+              (p/error (p/code-str "interop: " (text name) " expected " (text sort))))))
+        (when (and (p/code-eq card `map) (not (idx/add! (mut keys) (get row 0))))
+          (p/error (p/code-str "interop: duplicate key in "
+                               (text name)
+                               " for "
+                               (text (get row 0))))))))
+  0)
+
+(defn validate-result! [(spec Code) (result Code)] (-> i64)
+  (let [out (graph/writes spec)]
+    (unless (p/code-list? result)
+      (p/error (p/code-str "interop: expected a relation list from " (text (get spec 1)))))
+    (for binding (iter result)
+      (unless (and (p/code-list? binding)
+                   (> (len binding) 0)
+                   (> (len (relation out (get binding 0))) 0))
+        (p/error (p/code-str "interop: undeclared output from " (text (get spec 1))))))
+    (for port (iter out)
+      (let [name (get port 0)
+            r (relation result name)]
+        (when (= (len r) 0) (p/error (p/code-str "interop: missing output " (text name))))
+        (data! port r)))
+    (unless (= (len result) (len out))
+      (p/error (p/code-str "interop: repeated output from " (text (get spec 1)))))
+    0))
+
+;;; Validate at the producer boundary, before any consumer runs. Carry the
+;;; declaration too, so an empty relation cannot hide a schema mismatch.
+(defn publish! [(spec Code) (facts Code)] (-> i64)
+  (unless (begins? spec `source) (p/error "interop: can only publish a source"))
+  (validate-spec! spec)
+  (validate-result! spec facts)
+  (session/publish! (get spec 1) `(~spec ~facts)))
+
+;;; Compare syntax structurally. Never serialize identifiers in transit.
+(defn same-declaration? [(a Code) (b Code)] (-> bool)
+  (block :answer
+    (unless (and (p/code-list? a) (p/code-list? b)) (return-from :answer (p/code-eq a b)))
+    (when (!= (len a) (len b)) (return-from :answer false))
+    (for [i 0 (len a)]
+      (unless (same-declaration? (get a i) (get b i))
+        (return-from :answer false)))
+    true))
+
+(defn published [(spec Code)] (-> Code)
+  (let [name (get spec 1)
+        packet (session/published name)]
+    (unless (and (p/code-list? packet)
+                 (= (len packet) 2)
+                 (same-declaration? (get packet 0) spec))
+      (p/error (p/code-str "interop: publication contract mismatch for " (text name))))
+    (get packet 1)))
+
+;;; A fact table has one slot per declared relation. Project just a pass's
+;;; inputs into its own vocabulary and publish its validated outputs back
+;;; into the project vocabulary.
+(defn put! [(item Pass)
+            (g (ref graph/Graph))
+            (table (mut (ArrayList Code)))
+            (result Code)] (-> i64)
+  (let [spec (.spec item)
+        local (.local item)
+        raw (graph/writes local)
+        visible (graph/writes spec)]
+    (validate-result! local result)
+    (for [i 0 (len raw)]
+      (let [row (relation result (get (get raw i) 0))
+            name (get (get visible i) 0)]
+        (set! (mut table) (graph/position g name) (label row name))))
+    0))
+
+(defn inputs [(spec Code)
+              (local Code)
+              (g (ref graph/Graph))
+              (table (ref (ArrayList Code)))] (-> Code)
+  (let [provided (graph/reads spec)
+        expected (graph/reads local)
+        args (p/code-list-new)]
+    (for [i 0 (len provided)]
+      (let [slot (graph/position g (get (get provided i) 0))]
+        (p/code-list-push! args (label (get (load table) slot) (get (get expected i) 0)))))
+    (p/code-list-done args)))
+
+;;; Return declarations in execution order without accessing a program,
+;;; invoking any callback or reading session state.
+(defn describe [(pins Code) (passes (slice Pass))] (-> Code)
+  (graph/describe pins (declarations passes)))
+
+;;; Machine-readable (writer relation reader) triples in evaluation order.
+(defn connections [(pins Code) (passes (slice Pass))] (-> Code)
+  (graph/connections pins (declarations passes)))
+
+(defn execute-plan [(modules Code)
+                    (options Code)
+                    (phase Code)
+                    (g (ref graph/Graph))
+                    (passes (slice Pass))] (-> Code)
+  (unless (modules? modules) (p/error "interop: invalid Program modules"))
+  (let [mode (if (> (session/submission) 1) `edit `build)
+        standard `((Program (~modules)) (Mode (~mode)) (Options (~options)) (Phase (~phase)))
+        (mut table) (ArrayList::new [Code] (meta/expansion-allocator))
+        out (p/code-list-new)]
+    (for [i 0 (len (.schemas g))] (push! (mut table) `()))
+    (for data (iter standard)
+      (set! (mut table) (graph/position g (get data 0)) data)
+      (p/code-list-push! out data))
+    ; All external facts are available now. Fail before running even an
+    ; unrelated callback if a constant or phase handoff is malformed.
+    (for item (iter passes)
+      (match (.action item)
+        (Publication [] (put! item g (mut table) (published (.local item))))
+        (Literal [data] (put! item g (mut table) data))
+        (Callback [_] 0)))
+    (for i (iter (.order g))
+      (let [item (get passes i)]
+        (match (.action item)
+          (Callback [execute]
+                    (let [args (inputs (.spec item) (.local item) g (mut table))]
+                      (put! item g (mut table) (p/call-ptr execute args))))
+          (_ 0))
+        (for port (iter (graph/writes (.spec item)))
+          (p/code-list-push! out (get table (graph/position g (get port 0)))))))
+    (p/code-list-done out)))
+
+;;; The facts are local to one invocation. Program is the current submission.
+;;; The option value is explicitly supplied by the composition root.
+(defn evaluate [(modules Code) (options Code) (pins Code) (passes (slice Pass))] (-> Code)
+  (let [(mut g) (prepare passes pins)]
+    (execute-plan modules options `checked (mut g) passes)))
+
+;;; Preflight a rewrite independently of the compiler callback.
+(defn describe-rewrite [(pins Code) (passes (slice Pass)) (forms Code) (boundary Code)]
+  (-> Code)
+  (graph/describe-rewrite pins (declarations passes) forms boundary))
+
+;;; Return the selected module relation to Coil. Publish only the ports
+;;; named by the source contract. Other intermediates never enter state.
+(defn rewrite [(modules Code)
+               (options Code)
+               (pins Code)
+               (passes (slice Pass))
+               (forms Code)
+               (boundary Code)] (-> Code)
+  (let [(mut g) (graph/prepare-rewrite pins (declarations passes) forms boundary)
+        publishes (begins? boundary `source)]
+    (when (and publishes (not (session/active?)))
+      (p/error "interop: cross-phase publications require a JIT submission or --emit-state"))
+    (when (and publishes (session/published? (get boundary 1)))
+      (p/error (p/code-str "interop: repeated publication from " (text (get boundary 1)))))
+    (let [facts
+            (execute-plan modules
+                          options
+                          (get (if publishes (get boundary 2) boundary) 1)
+                          (mut g)
+                          passes)]
+      (when publishes
+        (let [out (p/code-list-new)]
+          (for port (iter (graph/writes boundary))
+            (p/code-list-push! out (relation facts (get port 0))))
+          (publish! boundary (p/code-list-done out))))
+      `(do ~@(value facts forms)))))
+
+;;; Convenience entry point for a compiler checker.
+(defn run [(modules Code) (options Code) (pins Code) (passes (slice Pass))] (-> Code)
+  (evaluate modules options pins passes)
+  `0)

@@ -1,0 +1,16 @@
+(module demo.host)
+
+(export Progress trace!)
+
+(defstruct Progress [])
+
+(impl Progress
+  (report! [(p Progress) (percent i64)] (-> i64)
+    (println "{}%" percent)
+    percent))
+
+;;; The host exports this diagnostic operation too. A project must grant it
+;;; separately, even if an application can import it.
+(defn trace! [(percent i64)] (-> i64)
+  (println "trace {}" percent)
+  percent)

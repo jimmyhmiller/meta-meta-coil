@@ -1,0 +1,53 @@
+;;; Index syntax by spelling and then compare identifiers in the right
+;;; equivalence relation. A name narrows the search, it never proves identity.
+;;; All storage comes from the current metaprogram invocation's scratch arena.
+(module interop.index)
+(import "coil.primitive" :as p)
+(import "coil.meta" :as meta)
+(import "coil.arraylist" :use [ArrayList])
+(import "coil.hashmap" :use [HashMap])
+(import "coil.slice" :use *)
+
+(export Index create position add!)
+
+(defstruct Index
+  [(bindings bool)
+   (heads (HashMap String i64))
+   (keys (ArrayList Code))
+   (next (ArrayList i64))])
+
+(defn create [(bindings bool)] (-> Index)
+  (let [a (meta/expansion-allocator)]
+    (Index
+      :bindings bindings
+      :heads (HashMap::new [String i64] a)
+      :keys (ArrayList::new [Code] a)
+      :next (ArrayList::new [i64] a))))
+
+(defn head [(idx (ref Index)) (name String)] (-> i64)
+  (match (get (.heads idx) name) (Some [i] i) (None [] -1)))
+
+;;; Return the insertion position of the matching key or -1.
+(defn position [(idx (ref Index)) (key Code)] (-> i64)
+  (block
+    :answer
+      (let [(mut i) (head idx (p/code-sym key))]
+        (while (>= i 0)
+          (let [other (get (.keys idx) i)]
+            (when (if (.bindings idx) (p/bound-identifier=? key other) (p/code-eq key other))
+              (return-from :answer i)))
+          (set! i (get (.next idx) i)))
+        -1)))
+
+;;; False means the key was already present. Distinct compiler bindings
+;;; with the same printed name occupy separate entries.
+(defn add! [(idx (mut Index)) (key Code)] (-> bool)
+  (if (>= (position idx key) 0)
+      false
+      (let [name (p/code-sym key)
+            prior (head idx name)
+            i (len (.keys idx))]
+        (set! (mut (.heads idx)) name i)
+        (push! (mut (.keys idx)) key)
+        (push! (mut (.next idx)) prior)
+        true)))

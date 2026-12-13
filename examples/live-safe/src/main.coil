@@ -1,0 +1,80 @@
+(module demo.main)
+(import "coil.primitive" :as p)
+(import "coil.cc" :as cc)
+(import "coil.jit" :as jit)
+(import "coil.alloc" :as alloc)
+(import "coil.fs" :as fs)
+(import "coil.string" :use [from-cstr])
+(import "live")
+(import "demo.composition")
+(import "demo.host" :use [Progress])
+(import "demo.app" :as app)
+
+(live/only demo.app demo.host)
+
+(defn edit [(s (ptr jit/JitSession)) (source String) (reason String)] (-> i64)
+  (let [epoch (jit/jit-epoch s)
+        status (jit/jit-compile-with-entry! s source "(live/commit)")]
+    (if (= status 0)
+        (for [i 0 (jit/jit-diagnostic-count s)]
+          (println "{}" (jit/jit-diagnostic-text s i)))
+        (println "{}" (jit/jit-diagnostic s)))
+    (if (= reason "")
+        (do (assert (= 0 status)) (assert (> (jit/jit-epoch s) epoch)))
+        (do
+          (assert (!= 0 status))
+          (assert (= (jit/jit-epoch s) epoch))
+          (assert (String::contains? (jit/jit-diagnostic s) reason))))
+    0))
+
+(defn exercise [(s (ptr jit/JitSession)) (run (fnptr (cc/C) [Progress] i64))] (-> i64)
+  (assert (= 75 (live/steady (p/call-ptr run (Progress)))))
+  (edit s "(module demo.app) (defn percent [] (-> i64) 80)" "")
+  (assert (= 80 (live/steady (p/call-ptr run (Progress)))))
+  (edit s
+        "(module demo.host)
+           (impl Progress (report! [(p Progress) (percent i64)] (-> i64)
+             (println \"Progress {}/100\" percent) percent))"
+        "")
+  (assert (= 80 (live/steady (p/call-ptr run (Progress)))))
+  (edit s
+        "(module demo.app) (defn percent [] (-> i64) (println \"no\") 90)"
+        "demo: output belongs in the host")
+  (edit s
+        "(module demo.app) (defn percent [] (-> i64) (trace! 90))"
+        "demo: platform did not grant demo.host.trace!")
+  (edit s
+        "(module demo.app) (defn percent [] (-> i64) (Ticket :value 90) 90)"
+        "safe: a linear")
+  (edit s
+        "(module demo.app) (defn run [(p Progress)] (-> i64)
+            (Progress::report! (Progress) 91))"
+        "safe: this is private")
+  (edit s
+        "(module demo.app) (defn run [] (-> i64) 5)"
+        "demo: expected one same-signature body edit")
+  (edit s "(module demo.app) (live/only demo.host)" "live/only is part of the initial program")
+  (assert (= 80 (live/steady (p/call-ptr run (Progress)))))
+  (edit s "(module demo.app) (defn percent [] (-> i64) (redeem (Ticket :value 85)))" "")
+  (assert (= 85 (live/steady (p/call-ptr run (Progress)))))
+  (edit s
+        "(module demo.app) (defn run [(p Progress)] (-> i64)
+            (Progress::report! p (+ (percent) 5)))"
+        "")
+  (assert (= 90 (live/steady (p/call-ptr run (Progress)))))
+  0)
+
+(defn main [(argc i32) (argv (ptr (ptr i8)))] (-> i64)
+  (if (= argc 1)
+      (do (assert (= 75 (live/steady (app/run (Progress))))) 0)
+      (let [a (alloc/malloc-allocator)
+            (mut s) (jit/jit-session-new a)]
+        (defer (jit/jit-session-free! (mut s)))
+        (jit/jit-session-set-quiet! (mut s) true)
+        (let [bytes
+                (match (fs/read-file a (from-cstr (load (index argv 1))))
+                  (Ok [b] b)
+                  (Err [_] (panic "cannot read this build's state")))]
+          (assert (= 0 (jit/jit-session-adopt! (mut s) bytes)))
+          (String::free! a bytes))
+        (exercise (mut s) (p/fnptr-of app/run)))))

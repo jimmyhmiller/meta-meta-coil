@@ -1,0 +1,39 @@
+;;; Shared vocabulary for transforms which interpose on function calls.
+;;; A proposal describes the code. Only a project can decide to trust it.
+(module interop.publication)
+(import "coil.primitive" :as p)
+(import "coil.slice" :use *)
+(import "interop.plan" :as plan)
+
+(export ports declaration direct outputs bodies)
+
+;;; Implementations contains (module public-id body-id) for ordinary
+;;; functions. Both identifiers are qualified. Helpers identifies specific
+;;; generated definitions by module, local binding and role. Publishers contains the
+;;; module and *local* identifier of each installation entry. Changes
+;;; describes the operations as (kind subject), with producer-specific Code
+;;; allowed for less common operations. replace-body means a stable signature.
+(defn ports [] (-> Code)
+  `((Implementations many Module Binding Binding) (Helpers many Module Binding Name)
+      (Publishers many Module Binding)
+      (Changes many Name Code)))
+
+(defn declaration [(name Code) (phase Code) (resources Code)] (-> Code)
+  (let [claims (if (= (len resources) 0) `() `((owns ~@resources)))]
+    `(source ~name (at ~phase) (writes ~@(ports)) ~@claims)))
+
+(defn outputs [(bodies Code) (helpers Code) (entries Code) (changes Code)] (-> Code)
+  `((Implementations ~@bodies) (Helpers ~@helpers) (Publishers ~@entries) (Changes ~@changes)))
+
+;;; An explicit choice for an untransformed compilation. A missing
+;;; publication in a live submission must never select this implicitly.
+(defn direct [] (-> plan/Pass)
+  (plan/given `direct (ports) (outputs `() `() `() `())))
+
+;;; Select one module's mappings, retaining the compiler's syntax objects.
+(defn bodies [(facts Code) (module Code)] (-> Code)
+  (let [out (p/code-list-new)]
+    (for row (iter (plan/rows facts `Implementations))
+      (when (p/code-eq module (get row 0))
+        (p/code-list-push! out (p/code-rest row))))
+    (p/code-list-done out)))

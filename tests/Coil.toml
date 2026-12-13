@@ -1,0 +1,6 @@
+[package]
+name = "tests"
+source-roots = ["src"]
+
+[dependencies]
+interop = { path = ".." }
