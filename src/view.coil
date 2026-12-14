@@ -55,7 +55,7 @@
 
 (defn resolved! [(id Code)] (-> i64)
   (match (meta/dependencies id)
-    (p/Answer [_] 0)
+    (p/ProgramAnswer::Answer [_] 0)
     (_ (p/error (p/code-str "interop: no dependency facts for " (p/code-source id))))))
 
 ;;; Follow the graph once, memoizing each resolved body. A live walk can

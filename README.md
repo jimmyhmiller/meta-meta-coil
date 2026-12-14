@@ -14,7 +14,7 @@ Coil. [Read the contract reference](docs/contracts.md) or
 
 ## Try it
 
-With an installed Coil toolchain including `coil.jit`, run the standalone
+With a [recent Coil toolchain](docs/toolchain.md) including `coil.jit`, run the standalone
 suite or just the [small example](examples/basics/src/main.coil).
 
 ```sh
@@ -22,9 +22,10 @@ suite or just the [small example](examples/basics/src/main.coil).
 (cd examples/basics && coil check src/main.coil)
 ```
 
-The integration example expects three sibling directories named
-`meta-meta-coil`, `live-coil-2` and `safe-coil`. Both consumers have a path
-dependency on this checkout. The example imports both of them.
+To [try both libraries together](docs/toolchain.md#try-the-libraries-together),
+clone [coil-live](https://github.com/jimmyhmiller/coil-live) and
+[safe-coil](https://github.com/jimmyhmiller/safe-coil) next to `meta-meta-coil`.
+Run these commands from `meta-meta-coil`.
 
 ```sh
 ./test.sh --integration

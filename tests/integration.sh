@@ -4,7 +4,7 @@
 set -eu
 compiler=$1
 work=$2
-for dependency in live-coil-2 safe-coil; do
+for dependency in coil-live safe-coil; do
   if [ ! -f "../$dependency/Coil.toml" ]; then
     echo "Integration tests require ../$dependency" >&2
     exit 2

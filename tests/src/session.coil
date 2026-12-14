@@ -116,11 +116,11 @@
              (plan/source (right))
              (plan/source (left))]))
 
-(transform expand :phase (phase/AfterExpand) :modules (phase/OwnModules))
+(transform expand :phase (phase/Phase::AfterExpand) :modules (phase/Modules::OwnModules))
 
 (transform-once analyze)
 
-(checker verify :modules (phase/OwnModules))
+(checker verify :modules (phase/Modules::OwnModules))
 
 (defn submit [(s (ptr jit/JitSession)) (name String) (reason String)] (-> i64)
   (let [a (alloc/malloc-allocator)

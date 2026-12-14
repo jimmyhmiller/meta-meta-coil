@@ -25,4 +25,6 @@
       (plan/source (contract))
       (plan/given `demo.history `((Generation one Int)) `((Generation (1))))))
 
-(transform track :phase (phase/AfterExpand) :modules (phase/OwnModules))
+(transform track
+  :phase (phase/Phase::AfterExpand)
+  :modules (phase/Modules::OwnModules))

@@ -18,6 +18,8 @@
 (defn check [(ms Code)] (-> Code)
   (pipeline/check ms `counter (plan/source (meter/contract))))
 
-(transform instrument :phase (phase/BeforeExpand) :modules (phase/OwnModules))
+(transform instrument
+  :phase (phase/Phase::BeforeExpand)
+  :modules (phase/Modules::OwnModules))
 
 (checker check)

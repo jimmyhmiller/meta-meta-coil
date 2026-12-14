@@ -32,7 +32,7 @@
         unary)
 
 (defsum Action
-  (Callback [(execute (fnptr (cc/C) [Code] Code))])
+  (Callback [(execute (fnptr (cc/NativeCc::C) [Code] Code))])
   (Publication [])
   (Literal [(facts Code)]))
 
@@ -41,7 +41,7 @@
 (defstruct Pass [(spec Code) (local Code) (action Action)])
 
 ;;; Pair a pass or check declaration with an ordinary compile-time function.
-(defn pass [(spec Code) (execute (fnptr (cc/C) [Code] Code))] (-> Pass)
+(defn pass [(spec Code) (execute (fnptr (cc/NativeCc::C) [Code] Code))] (-> Pass)
   (when (begins? spec `source)
     (p/error "interop: register a phase publication with source"))
   (Pass

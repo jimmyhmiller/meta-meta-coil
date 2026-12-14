@@ -45,7 +45,7 @@
                     (let [id (view/qualified module (get f 1))
                           facts
                             (match (meta/dependencies id)
-                              (p/Answer [data] data)
+                              (p/ProgramAnswer::Answer [data] data)
                               (_ (p/error (p/code-str "interop: no checked function "
                                                       (p/code-source id)))))]
                       (p/code-list-push! rows `(~id ~module ~f ~facts))))))))

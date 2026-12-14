@@ -7,9 +7,9 @@ only reporting. The same [application](src/app.coil) and
 
 ## Run the demo
 
-Use sibling checkouts of `meta-meta-coil`, `live-coil-2` and `safe-coil`.
-From this directory, with an installed Coil including its JIT, run the
-following commands.
+Follow the [setup instructions](../../docs/toolchain.md) to get a matching
+Coil toolchain and put `meta-meta-coil`, `coil-live` and `safe-coil` next to
+each other. Run these commands from `meta-meta-coil/examples/live-safe`.
 
 ```sh
 mkdir -p ../../build

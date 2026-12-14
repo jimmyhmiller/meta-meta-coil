@@ -27,7 +27,7 @@
           (assert (String::contains? (jit/jit-diagnostic s) reason))))
     0))
 
-(defn exercise [(s (ptr jit/JitSession)) (run (fnptr (cc/C) [Progress] i64))] (-> i64)
+(defn exercise [(s (ptr jit/JitSession)) (run (fnptr (cc/NativeCc::C) [Progress] i64))] (-> i64)
   (assert (= 75 (live/steady (p/call-ptr run (Progress)))))
   (edit s "(module demo.app) (defn percent [] (-> i64) 80)" "")
   (assert (= 80 (live/steady (p/call-ptr run (Progress)))))

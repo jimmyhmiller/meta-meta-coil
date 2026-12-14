@@ -6,4 +6,4 @@ source-roots = ["src"]
 [dependencies]
 interop = { path = "../.." }
 safe = { path = "../../../safe-coil" }
-live = { path = "../../../live-coil-2" }
+live = { path = "../../../coil-live" }

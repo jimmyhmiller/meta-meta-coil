@@ -82,7 +82,7 @@
 (defn rewrite [(ms Code)] (-> Code)
   (plan/rewrite ms `() `() [(edit)] `Forms `(at after-expand)))
 
-(transform rewrite :phase (phase/AfterExpand))
+(transform rewrite :phase (phase/Phase::AfterExpand))
 
 (checker verify)
 
