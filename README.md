@@ -63,6 +63,7 @@ one integer.
 (import "interop.define" :use [define])
 (import "interop.plan" :as plan)
 (import "coil.primitive" :as p)
+(import "coil.meta" :as meta)
 
 (define increment
   (pass increment (reads (Input one Int)) (writes (Output one Int)))
@@ -73,13 +74,13 @@ one integer.
   (unless (= 42 (p/code-int Answer))
     (p/error "expected 42")))
 
-(defn inspect [(modules Code)] (-> Code)
+(defn inspect [(modules Code)] (-> void)
   (let [seed (plan/given `seed `((Start one Int)) `((Start (40))))
         a (plan/instance `a (increment) `((Input Start) (Output Middle)))
         b (plan/instance `b (increment) `((Input Middle) (Output Answer)))]
     (plan/run modules `() `((Answer b)) [(confirm) b a seed])))
 
-(checker inspect)
+(meta/register-checker inspect)
 ```
 
 Save this as `src/rules.coil` in package `myapp` and run `coil check

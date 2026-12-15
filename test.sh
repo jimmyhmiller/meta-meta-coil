@@ -27,7 +27,7 @@ interop = { path = "../../.." }
 MANIFEST
   awk '/^```coil$/ {copy=1; next} /^```$/ {copy=0} copy' README.md >"$work/quick/src/rules.coil"
   cd "$work/quick"
-  grep -F '(checker inspect)' src/rules.coil >/dev/null
+  grep -F '(meta/register-checker inspect)' src/rules.coil >/dev/null
   "$compiler" check src/rules.coil
   echo 'README example OK'
 )

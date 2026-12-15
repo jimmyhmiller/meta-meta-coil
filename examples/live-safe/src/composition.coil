@@ -3,10 +3,11 @@
 (import "interop.publication" :as publication)
 (import "live.interop" :as replacements)
 (import "demo.pipeline" :as pipeline)
+(import "coil.meta" :as meta)
 
-(defn check [(modules Code)] (-> Code)
+(defn check [(modules Code)] (-> void)
   (if (state/active?)
       (pipeline/check modules `live.publication (replacements/pass))
       (pipeline/check modules `direct (publication/direct))))
 
-(checker check)
+(meta/register-checker check)

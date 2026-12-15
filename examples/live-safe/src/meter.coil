@@ -27,12 +27,12 @@
         (mut found) 0
         (mut implementation) `()
         (mut wrapper) `()]
-    (for m (iter (plan/value facts `Program))
+    (for [m (iter (plan/value facts `Program))]
       (if (not (p/code-eq (get m 0) `demo.app))
           (p/code-list-push! out m)
           (let [forms (p/code-list-new)]
             (p/code-list-push! forms (get m 0))
-            (for f (iter (p/code-rest m))
+            (for [f (iter (p/code-rest m))]
               (if (and (p/code-list? f)
                        (> (len f) 3)
                        (p/code-eq (get f 0) `defn)

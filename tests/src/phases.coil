@@ -5,6 +5,7 @@
 (import "interop.define" :use [define])
 (import "coil.primitive" :as p)
 (import "coil.slice" :use *)
+(import "coil.meta" :as meta)
 
 (define edit
         (pass edit
@@ -13,7 +14,7 @@
               (at after-expand checked-transform checked))
         `((Forms (~Program)) (Size (~(len Program)))))
 
-(defn verify [(ms Code)] (-> Code)
+(defn verify [(ms Code)] (-> void)
   (let [kind (p/lint-param "test.case" "good")
         later (plan/source `(source later (at checked-transform) (writes (Extra many Name))))
         export `(source output (at after-expand) (writes (Size one Int)))]
@@ -82,9 +83,9 @@
 (defn rewrite [(ms Code)] (-> Code)
   (plan/rewrite ms `() `() [(edit)] `Forms `(at after-expand)))
 
-(transform rewrite :phase (phase/Phase::AfterExpand))
+(meta/register-transform rewrite :phase (phase/Phase::AfterExpand))
 
-(checker verify)
+(meta/register-checker verify)
 
 (defn main [] (-> i64)
   0)

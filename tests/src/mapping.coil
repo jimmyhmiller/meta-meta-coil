@@ -4,6 +4,7 @@
 (import "interop.functions" :as functions)
 (import "coil.primitive" :as p)
 (import "coil.slice" :use *)
+(import "coil.meta" :as meta)
 
 (defn a [] (-> i64)
   (b))
@@ -22,9 +23,9 @@
 
 (defn entry [(modules Code) (name Code)] (-> Code)
   (block :answer
-    (for m (iter modules)
+    (for [m (iter modules)]
       (when (p/code-eq (get m 0) `tests.mapping)
-        (for f (iter (p/code-rest m))
+        (for [f (iter (p/code-rest m))]
           (when (and (p/code-list? f)
                      (> (len f) 1)
                      (p/code-eq (get f 0) `defn*)
@@ -60,13 +61,13 @@
                  (not (functions/uses-public? same-name `tests.mapping.b)))
       (p/error "the calling binding, not just its spelling, must match"))
     (unless (= (len edges) 2) (p/error "expected both mappings"))
-    (for row (iter edges)
+    (for [row (iter edges)]
       (unless (and (p/code-eq (get row 1) `tests.mapping.c)
                    (p/bound-identifier=? (get row 1) (get (get edges 1) 1)))
         (p/error (p/code-str "chain result " (p/code-source edges)))))
-    (for m (iter (plan/value facts `Surface))
+    (for [m (iter (plan/value facts `Surface))]
       (when (p/code-eq (get m 0) `tests.mapping)
-        (for f (iter (p/code-rest m))
+        (for [f (iter (p/code-rest m))]
           (when (and (p/code-list? f) (> (len f) 1) (p/code-eq (get f 0) `defn*))
             (when (p/code-eq (get f 1) `publish) (p/error "publisher still visible"))
             (when (p/code-eq (get f 1) `c) (set! seen (+ seen 1)))))))
@@ -74,7 +75,7 @@
     (p/warn edges "chain ends at c and keeps the implementation")
     `()))
 
-(defn verify [(modules Code)] (-> Code)
+(defn verify [(modules Code)] (-> void)
   (plan/run modules
             `()
             `((Body provide))
@@ -88,4 +89,4 @@
                                        (Omit many Module Binding)))
                         (p/fnptr-of propose))]))
 
-(checker verify)
+(meta/register-checker verify)

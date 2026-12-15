@@ -81,7 +81,7 @@
 
 (defn relation [(facts Code) (name Code)] (-> Code)
   (block :found
-    (for fact (iter facts)
+    (for [fact (iter facts)]
       (when (begins? fact name) (return-from :found fact)))
     `()))
 
@@ -105,12 +105,12 @@
 ;;; Convert between a list of terms and rows of a one-column relation.
 (defn unary [(values Code)] (-> Code)
   (let [out (p/code-list-new)]
-    (for v (iter values) (p/code-list-push! out `(~v)))
+    (for [v (iter values)] (p/code-list-push! out `(~v)))
     (p/code-list-done out)))
 
 (defn column [(facts Code) (name Code)] (-> Code)
   (let [out (p/code-list-new)]
-    (for row (iter (rows facts name))
+    (for [row (iter (rows facts name))]
       (unless (= (len row) 1)
         (p/error (p/code-str "interop: expected one column for " (text name))))
       (p/code-list-push! out (get row 0)))
@@ -119,7 +119,7 @@
 ;;; Get the project schemas, independent of the implementation functions.
 (defn declarations [(passes (slice Pass))] (-> Code)
   (let [out (p/code-list-new)]
-    (for item (iter passes) (p/code-list-push! out (.spec item)))
+    (for [item (iter passes)] (p/code-list-push! out (.spec item)))
     (p/code-list-done out)))
 
 ;;; Rename only the relation header. Data and compiler identities travel
@@ -130,7 +130,7 @@
 (defn ports-as [(ports Code) (links Code)] (-> Code)
   (let [out (p/code-list-new)]
     (p/code-list-push! out (get ports 0))
-    (for port (iter (p/code-rest ports))
+    (for [port (iter (p/code-rest ports))]
       (let [link (relation links (get port 0))]
         (p/code-list-push! out (if (= (len link) 0) port (label port (get link 1))))))
     (p/code-list-done out)))
@@ -143,7 +143,7 @@
         out (p/code-list-new)]
     (validate-spec! spec)
     (unless (p/code-list? links) (p/error "interop: expected a list of connections"))
-    (for [i 0 (len links)]
+    (for [i (range 0 (len links))]
       (let [link (get links i)]
         (unless (and (p/code-list? link)
                      (= (len link) 2)
@@ -154,12 +154,12 @@
           (unless (or (> (len (relation (graph/reads spec) key)) 0)
                       (> (len (relation (graph/writes spec) key)) 0))
             (p/error (p/code-str "interop: no port " (text key) " on " (text (get spec 1)))))
-          (for [j 0 i]
+          (for [j (range 0 i)]
             (when (begins? (get links j) key)
               (p/error (p/code-str "interop: repeated connection for " (text key))))))))
     (p/code-list-push! out (get spec 0))
     (p/code-list-push! out name)
-    (for [i 2 (len spec)]
+    (for [i (range 2 (len spec))]
       (let [group (get spec i)]
         (p/code-list-push! out
                            (if (or (begins? group `writes) (begins? group `reads))
@@ -179,7 +179,7 @@
 (defn modules? [(ms Code)] (-> bool)
   (block :ok
     (unless (p/code-list? ms) (return-from :ok false))
-    (for m (iter ms)
+    (for [m (iter ms)]
       (unless (and (p/code-list? m) (> (len m) 0) (p/code-sym? (get m 0)))
         (return-from :ok false)))
     true))
@@ -200,11 +200,11 @@
     (when (or (and (p/code-eq card `one) (!= count 1))
               (and (p/code-eq card `maybe) (> count 1)))
       (p/error (p/code-str "interop: wrong row count for " (text name))))
-    (for [i 1 (len result)]
+    (for [i (range 1 (len result))]
       (let [row (get result i)]
         (unless (and (p/code-list? row) (= (len row) (- (len schema) 2)))
           (p/error (p/code-str "interop: wrong row shape for " (text name))))
-        (for [j 0 (len row)]
+        (for [j (range 0 (len row))]
           (let [sort (get schema (+ j 2))]
             (unless (kind? sort (get row j))
               (p/error (p/code-str "interop: " (text name) " expected " (text sort))))))
@@ -219,12 +219,12 @@
   (let [out (graph/writes spec)]
     (unless (p/code-list? result)
       (p/error (p/code-str "interop: expected a relation list from " (text (get spec 1)))))
-    (for binding (iter result)
+    (for [binding (iter result)]
       (unless (and (p/code-list? binding)
                    (> (len binding) 0)
                    (> (len (relation out (get binding 0))) 0))
         (p/error (p/code-str "interop: undeclared output from " (text (get spec 1))))))
-    (for port (iter out)
+    (for [port (iter out)]
       (let [name (get port 0)
             r (relation result name)]
         (when (= (len r) 0) (p/error (p/code-str "interop: missing output " (text name))))
@@ -246,7 +246,7 @@
   (block :answer
     (unless (and (p/code-list? a) (p/code-list? b)) (return-from :answer (p/code-eq a b)))
     (when (!= (len a) (len b)) (return-from :answer false))
-    (for [i 0 (len a)]
+    (for [i (range 0 (len a))]
       (unless (same-declaration? (get a i) (get b i))
         (return-from :answer false)))
     true))
@@ -272,7 +272,7 @@
         raw (graph/writes local)
         visible (graph/writes spec)]
     (validate-result! local result)
-    (for [i 0 (len raw)]
+    (for [i (range 0 (len raw))]
       (let [row (relation result (get (get raw i) 0))
             name (get (get visible i) 0)]
         (set! (mut table) (graph/position g name) (label row name))))
@@ -285,7 +285,7 @@
   (let [provided (graph/reads spec)
         expected (graph/reads local)
         args (p/code-list-new)]
-    (for [i 0 (len provided)]
+    (for [i (range 0 (len provided))]
       (let [slot (graph/position g (get (get provided i) 0))]
         (p/code-list-push! args (label (get (load table) slot) (get (get expected i) 0)))))
     (p/code-list-done args)))
@@ -309,25 +309,25 @@
         standard `((Program (~modules)) (Mode (~mode)) (Options (~options)) (Phase (~phase)))
         (mut table) (ArrayList::new [Code] (meta/expansion-allocator))
         out (p/code-list-new)]
-    (for [i 0 (len (.schemas g))] (push! (mut table) `()))
-    (for data (iter standard)
+    (for [i (range 0 (len (.schemas g)))] (push! (mut table) `()))
+    (for [data (iter standard)]
       (set! (mut table) (graph/position g (get data 0)) data)
       (p/code-list-push! out data))
     ; All external facts are available now. Fail before running even an
     ; unrelated callback if a constant or phase handoff is malformed.
-    (for item (iter passes)
+    (for [item (iter passes)]
       (match (.action item)
         (Publication [] (put! item g (mut table) (published (.local item))))
         (Literal [data] (put! item g (mut table) data))
         (Callback [_] 0)))
-    (for i (iter (.order g))
+    (for [i (iter (.order g))]
       (let [item (get passes i)]
         (match (.action item)
           (Callback [execute]
                     (let [args (inputs (.spec item) (.local item) g (mut table))]
                       (put! item g (mut table) (p/call-ptr execute args))))
           (_ 0))
-        (for port (iter (graph/writes (.spec item)))
+        (for [port (iter (graph/writes (.spec item)))]
           (p/code-list-push! out (get table (graph/position g (get port 0)))))))
     (p/code-list-done out)))
 
@@ -364,7 +364,7 @@
                           passes)]
       (when publishes
         (let [out (p/code-list-new)]
-          (for port (iter (graph/writes boundary))
+          (for [port (iter (graph/writes boundary))]
             (p/code-list-push! out (relation facts (get port 0))))
           (publish! boundary (p/code-list-done out))))
       `(do ~@(value facts forms)))))

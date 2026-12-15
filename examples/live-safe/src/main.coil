@@ -16,7 +16,7 @@
   (let [epoch (jit/jit-epoch s)
         status (jit/jit-compile-with-entry! s source "(live/commit)")]
     (if (= status 0)
-        (for [i 0 (jit/jit-diagnostic-count s)]
+        (for [i (range 0 (jit/jit-diagnostic-count s))]
           (println "{}" (jit/jit-diagnostic-text s i)))
         (println "{}" (jit/jit-diagnostic s)))
     (if (= reason "")

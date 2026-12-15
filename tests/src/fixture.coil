@@ -2,6 +2,7 @@
 (import "interop.plan" :as plan)
 (import "coil.primitive" :as p)
 (import "coil.slice" :use *)
+(import "coil.meta" :as meta)
 
 ;;; A tiny dataflow with no knowledge of application policy or live updates.
 (defn example [] (-> String)
@@ -45,7 +46,7 @@
 (defn never [(facts Code)] (-> Code)
   (p/error "callback ran before the graph was validated"))
 
-(defn checker-impl [(modules Code)] (-> Code)
+(defn checker-impl [(modules Code)] (-> void)
   (let [c (example)
         output
           (cond
@@ -123,7 +124,7 @@
       (= c "good") (plan/run modules `() `((Seed source)) [end middle start])
       :else (plan/run modules `() `() [start]))))
 
-(checker checker-impl)
+(meta/register-checker checker-impl)
 
 (defn main [] (-> i64)
   0)

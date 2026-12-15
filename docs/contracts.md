@@ -169,10 +169,10 @@ checks the wiring. Coil determines when and how often a hook runs.
 
 | Hook in Coil | Phase in a declaration | Example |
 | --- | --- | --- |
-| `transform` with `phase/BeforeExpand` | `before-expand` | [Wrapping an application function](../examples/live-safe/src/meter.coil) |
-| `transform` with `phase/AfterExpand` | `after-expand` | [Counting accepted generations](../examples/live-safe/src/history.coil) |
-| `transform-once` on checked forms | `checked-transform` | [Consuming an earlier publication](../tests/src/session.coil) |
-| `checker` on checked forms | `checked` | [Project composition](../examples/live-safe/src/composition.coil) |
+| `meta/register-transform` with `phase/BeforeExpand` | `before-expand` | [Wrapping an application function](../examples/live-safe/src/meter.coil) |
+| `meta/register-transform` with `phase/AfterExpand` | `after-expand` | [Counting accepted generations](../examples/live-safe/src/history.coil) |
+| `meta/register-transform-once` on checked forms | `checked-transform` | [Consuming an earlier publication](../tests/src/session.coil) |
+| `meta/register-checker` on checked forms | `checked` | [Project composition](../examples/live-safe/src/composition.coil) |
 
 `plan/rewrite modules options pins passes forms boundary` evaluates a plan
 and returns the module records in the named `(Forms one Modules)` relation

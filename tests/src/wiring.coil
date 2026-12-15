@@ -3,6 +3,7 @@
 (import "interop.define" :use [define])
 (import "coil.primitive" :as p)
 (import "coil.slice" :use *)
+(import "coil.meta" :as meta)
 
 (define increment
         (pass increment (reads (Input one Int)) (writes (Output one Int)))
@@ -26,7 +27,7 @@
           (p/error "wrong port expansion"))
         (p/warn Answer "two increments produced 42"))
 
-(defn verify [(modules Code)] (-> Code)
+(defn verify [(modules Code)] (-> void)
   (let [choice (p/lint-param "test.case" "ok")
         constants
           (plan/given `base
@@ -53,7 +54,7 @@
               `((Start base) (Answer second))
               [(confirm) second first constants])))
 
-(checker verify)
+(meta/register-checker verify)
 
 (defn main [] (-> i64)
   0)

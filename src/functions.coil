@@ -18,7 +18,7 @@
 (defn uses-public? [(caller Code) (name Code)] (-> bool)
   (block :answer
     (let [public (p/syntax->datum name)]
-      (for row (iter (meta/answered (meta/dependents public)))
+      (for [row (iter (meta/answered (meta/dependents public)))]
         (when (and (p/code-eq (get row 1) `function)
                    (p/bound-identifier=? caller (get row 0)))
           (return-from :answer true))))
@@ -33,11 +33,11 @@
               (at checked-transform checked))
         (let [(mut selected) (idx/create false)
               rows (p/code-list-new)]
-          (for name (iter Scope) (idx/add! (mut selected) name))
-          (for m (iter Surface)
+          (for [name (iter Scope)] (idx/add! (mut selected) name))
+          (for [m (iter Surface)]
             (let [module (get m 0)]
               (when (>= (idx/position (mut selected) module) 0)
-                (for f (iter (p/code-rest m))
+                (for [f (iter (p/code-rest m))]
                   (when (and (p/code-list? f)
                              (> (len f) 1)
                              (p/code-eq (get f 0) `defn*)

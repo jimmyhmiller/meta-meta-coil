@@ -33,7 +33,7 @@
 ;;; Select one module's mappings, retaining the compiler's syntax objects.
 (defn bodies [(facts Code) (module Code)] (-> Code)
   (let [out (p/code-list-new)]
-    (for row (iter (plan/rows facts `Implementations))
+    (for [row (iter (plan/rows facts `Implementations))]
       (when (p/code-eq module (get row 0))
         (p/code-list-push! out (p/code-rest row))))
     (p/code-list-done out)))

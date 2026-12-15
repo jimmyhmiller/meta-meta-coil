@@ -62,7 +62,7 @@
 (defn lookup [(table Code) (key Code)] (-> Code)
   (require-key! key)
   (block :answer
-    (for pair (iter table)
+    (for [pair (iter table)]
       (unless (and (p/code-list? pair) (= (len pair) 2) (p/code-sym? (get pair 0)))
         (p/error "interop: malformed session table"))
       (when (p/code-eq (get pair 0) key)
@@ -90,7 +90,7 @@
   (require-key! key)
   (let [state (candidate)
         cells (p/code-list-new)]
-    (for pair (iter (get state 2))
+    (for [pair (iter (get state 2))]
       (unless (p/code-eq (get pair 0) key) (p/code-list-push! cells pair)))
     (unless remove (p/code-list-push! cells `(~key ~value)))
     (p/code-session-stage! `(interop.session.v1 ~(get state 1)

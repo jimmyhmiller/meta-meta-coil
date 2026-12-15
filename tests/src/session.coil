@@ -12,6 +12,7 @@
 (import "coil.string" :use [from-cstr format])
 (import "coil.jit" :as jit)
 (import "coil.slice" :use *)
+(import "coil.meta" :as meta)
 
 (defn left [] (-> Code)
   `(source example.left
@@ -28,9 +29,9 @@
 (defn step [(modules Code)] (-> Code)
   (block :name
     (when (= (state/submission) 1) (return-from :name `initial))
-    (for m (iter modules)
+    (for [m (iter modules)]
       (when (p/code-eq (get m 0) `tests.session)
-        (for f (iter (p/code-rest m))
+        (for [f (iter (p/code-rest m))]
           (when (and (p/code-list? f) (> (len f) 1) (p/code-eq (get f 0) `defn*))
             (return-from :name (get f 1))))))
     (p/error "no submitted definition")))
@@ -104,7 +105,7 @@
     (when (p/code-eq now `invalid) (p/error "deliberately reject this candidate"))
     `()))
 
-(defn verify [(modules Code)] (-> Code)
+(defn verify [(modules Code)] (-> void)
   (when (and (state/published? `example.right)
              (!= (len (get (state/published `example.right) 1)) 1))
     (p/error "private output escaped the transform"))
@@ -116,11 +117,11 @@
              (plan/source (right))
              (plan/source (left))]))
 
-(transform expand :phase (phase/Phase::AfterExpand) :modules (phase/Modules::OwnModules))
+(meta/register-transform expand :phase (phase/Phase::AfterExpand) :modules (phase/Modules::OwnModules))
 
-(transform-once analyze)
+(meta/register-transform-once analyze)
 
-(checker verify :modules (phase/Modules::OwnModules))
+(meta/register-checker verify :modules (phase/Modules::OwnModules))
 
 (defn submit [(s (ptr jit/JitSession)) (name String) (reason String)] (-> i64)
   (let [a (alloc/malloc-allocator)

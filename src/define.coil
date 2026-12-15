@@ -38,7 +38,7 @@
         args (p/fresh-identifier "inputs")
         binds (p/code-list-new)
         end (if (p/code-eq (get spec 0) `check) `((quote ())) `())]
-    (for port (iter (p/code-rest (get spec 2)))
+    (for [port (iter (p/code-rest (get spec 2)))]
       (p/code-list-push! binds (get port 0))
       (p/code-list-push! binds (access args port)))
     `(do

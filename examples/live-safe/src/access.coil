@@ -16,9 +16,9 @@
 ;;; wrapper. Its current implementation is checked when that body is submitted.
 (defn local? [(callee Code) (functions Code) (targets Code)] (-> bool)
   (block :found
-    (for pair (iter targets)
+    (for [pair (iter targets)]
       (when (p/code-eq callee (get pair 0)) (return-from :found true)))
-    (for row (iter functions)
+    (for [row (iter functions)]
       (when (and (p/code-eq (get row 1) `demo.app)
                  (p/code-eq callee (get row 0)))
         (return-from :found true)))
@@ -26,10 +26,10 @@
 
 (defn allowed? [(callee Code) (grants Code)] (-> bool)
   (block :found
-    (for op (iter `(coil.core.Add$i64$+ coil.core.Drop$demo.ticket.Ticket$drop
-                                        demo.ticket.redeem))
+    (for [op (iter `(coil.core.Add$i64$+ coil.core.Drop$demo.ticket.Ticket$drop
+                                         demo.ticket.redeem))]
       (when (p/code-eq callee op) (return-from :found true)))
-    (for grant (iter grants)
+    (for [grant (iter grants)]
       (when (p/code-eq callee (get grant 1)) (return-from :found true)))
     false))
 
@@ -38,10 +38,10 @@
     :reason
       (let [deps (get row 3)
             (mut seen) (idx/create false)]
-        (for dep (iter deps)
+        (for [dep (iter deps)]
           (when (and (p/code-eq (get dep 0) `function) (p/code-eq (get dep 1) `coil.io.stdout))
             (return-from :reason "demo: output belongs in the host")))
-        (for dep (iter deps)
+        (for [dep (iter deps)]
           (let [kind (get dep 0)
                 callee (get dep 1)]
             (when (p/code-eq kind `primitive)
@@ -66,10 +66,10 @@
                       (Functions map Binding Module Code Code)
                       (Grants map Name Name))
                (at checked))
-        (for pair (iter Targets)
+        (for [pair (iter Targets)]
           (when (p/bound-identifier=? (get pair 0) (get pair 1))
             (p/error "demo: expected a distinct implementation")))
-        (for row (iter Functions)
+        (for [row (iter Functions)]
           (when (p/code-eq (get row 1) `demo.app)
             (let [reason (refusal row Functions Targets Grants)]
               (unless (= reason "") (p/report (get row 2) reason) 0))))

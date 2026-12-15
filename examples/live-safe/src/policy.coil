@@ -30,12 +30,12 @@
                              (or (p/code-eq name `run) (p/code-eq name `percent)))
                         (and (p/code-eq module `demo.host) (p/code-eq name `report!)))
               (p/error "demo: unexpected edit target")))))
-    (for helper (iter (plan/rows facts `Helpers))
+    (for [helper (iter (plan/rows facts `Helpers))]
       (when (p/code-eq (get helper 0) `demo.app)
         (unless (or (p/code-eq (get helper 2) `storage) (p/code-eq (get helper 2) `forwarder))
           (p/error "demo: unknown generated helper"))
         (p/code-list-push! infrastructure `(~(get helper 0) ~(get helper 1)))))
-    (for m (iter (plan/value facts `Program))
+    (for [m (iter (plan/value facts `Program))]
       (let [id (get m 0)]
         (when (p/code-eq id `demo.app) (set! app? true))
         (when (or (p/code-eq id `demo.app) (p/code-eq id `demo.ticket))
