@@ -45,11 +45,11 @@
         "demo: platform did not grant demo.host.trace!")
   (edit s
         "(module demo.app) (defn percent [] (-> i64) (Ticket :value 90) 90)"
-        "safe: a linear")
+        "[S0601]: a linear")
   (edit s
         "(module demo.app) (defn run [(p Progress)] (-> i64)
             (Progress::report! (Progress) 91))"
-        "safe: this is private")
+        "[S0505]: this is private")
   (edit s
         "(module demo.app) (defn run [] (-> i64) 5)"
         "demo: expected one same-signature body edit")

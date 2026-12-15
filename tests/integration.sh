@@ -74,8 +74,8 @@ printf '%s\n' 2 3 4 4 4 4 4 5 >expected
 diff -u expected actual
 require live.log 'demo: output belongs in the host'
 require live.log 'demo: platform did not grant demo.host.trace!'
-require live.log 'safe: a linear'
-require live.log 'safe: this is private'
+require live.log '[S0601]: a linear'
+require live.log '[S0505]: this is private'
 require live.log 'demo: expected one same-signature body edit'
 require live.log 'live/only is part of the initial program'
 require live.log '<jit>'
@@ -114,9 +114,9 @@ cp "$src/src/grants.coil" src/
 sed 's/^  75)$/  (println "no") 75)/' "$src/src/app.coil" >src/app.coil
 check_policy direct-output 'demo: output belongs in the host'
 sed 's/(Progress::report! p/(Ticket :value 90) (Progress::report! p/' "$src/src/app.coil" >src/app.coil
-check_policy linear 'safe: a linear'
+check_policy linear '[S0601]: a linear'
 sed 's/(Progress::report! p/(Progress::report! (Progress)/' "$src/src/app.coil" >src/app.coil
-check_policy private 'safe: this is private'
+check_policy private '[S0505]: this is private'
 cp "$src/src/app.coil" src/
 sed 's/(live\/only demo.app demo.host)/(live\/only demo.app demo.unknown)/' "$src/src/main.coil" >src/main.coil
 refuse unknown-module 'live/only: unknown module' build src/main.coil -o bad --emit-state bad.state
@@ -128,7 +128,7 @@ sed 's/(live\/only demo.app demo.host)/(live\/only)/' "$src/src/main.coil" >src/
 refuse empty-selection 'live/only expects at least one module' build src/main.coil -o bad --emit-state bad.state
 cp "$src/src/main.coil" src/
 sed 's/(demo\.host\.Progress)/(demo.host.Unknown)/' "$src/src/grants.coil" >src/grants.coil
-refuse unknown-opaque 'safe: expected a qualified struct or function in Opaque' check src/main.coil
+refuse unknown-opaque 'error[S0509]: expected a qualified struct or function in Opaque' check src/main.coil
 cp "$src/src/grants.coil" src/
 sed 's/(Scope ~@/(Scope (demo.missing) ~@/' "$src/src/policy.coil" >src/policy.coil
-refuse unknown-scope 'safe: module missing from the checked surface' check src/main.coil
+refuse unknown-scope 'error[S0508]: module missing from the checked surface' check src/main.coil
